@@ -1206,11 +1206,16 @@ fn install_force_install_profile(no_open: bool) -> Result<PathBuf, String> {
     let path = ab_dir.join("ab-connect.mobileconfig");
     match std::env::var(PROFILE_SIGN_IDENTITY_ENV) {
         Ok(identity) if !identity.trim().is_empty() => {
+            // `security cms` leaves a partial output on failure; only a
+            // successful signature may replace the profile.
             let unsigned = ab_dir.join("ab-connect.unsigned.mobileconfig");
+            let signed = ab_dir.join("ab-connect.signed.mobileconfig");
             std::fs::write(&unsigned, force_install_mobileconfig()).map_err(|e| e.to_string())?;
-            let signed = sign_profile(&identity, &unsigned, &path);
+            let result = sign_profile(&identity, &unsigned, &signed)
+                .and_then(|()| std::fs::rename(&signed, &path).map_err(|e| e.to_string()));
             let _ = std::fs::remove_file(&unsigned);
-            signed?;
+            let _ = std::fs::remove_file(&signed);
+            result?;
         }
         _ => std::fs::write(&path, force_install_mobileconfig()).map_err(|e| e.to_string())?,
     }
