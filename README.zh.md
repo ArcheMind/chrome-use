@@ -152,6 +152,8 @@ chrome-use status                 # 中继、profile、扩展与会话健康总�
 
 之后 `chrome-use open` 就通过**原生消息**驱动你真实、已登录的 Chrome：无调试端口、无 token、**永远不弹 "Allow remote debugging?"**。裸 remote-debugging 端口的备选方案（会弹同意框）见[真实 Chrome 指南](https://chrome-use.leeguoo.com/real-chrome.html)。
 
+macOS 上安装向导还可以排队一个策略描述文件，发布者为 ArcheMind（`org.archemind.chrome-use.connect`）。默认不签名；设置 `CHROME_USE_PROFILE_SIGN_IDENTITY` 为钥匙串中的身份即可用它进行 CMS 签名。
+
 ### 多 profile 的 Chrome：读 ChooseBrowser 的规则
 
 同时开着工作号、个人号、客户号的人，心里本来就清楚「哪个站点用哪个账号」，只是每次都要用 `--browser` 再告诉我们一遍。[ChooseBrowser](https://choosebrowser.leeguoo.com) 是一个 macOS 链接路由工具，它把这份映射存了下来。装了它之后，`chrome-use open <url>` 在你没显式指定 `--browser` 时会按你自己写的规则选 profile，并且会说明来源：

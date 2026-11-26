@@ -94,14 +94,16 @@
       <div class="du-callout note">
         <div class="du-callout-title">⚠ macOS: don't approve the policy profile by reflex</div>
         The setup wizard offers a "silent, every profile at once" route (the configuration profile
-        <code>com.leeguoo.chrome-use.connect</code>). It puts Chrome in "managed by your organization" mode:
+        <code>org.archemind.chrome-use.connect</code>). It puts Chrome in "managed by your organization" mode:
         <strong>the "Use secure DNS" (DoH) setting is disabled and locked</strong>
         (<a href="https://github.com/leeguooooo/chrome-use/issues/187">#187</a>), and the extension is marked
         "installed by your administrator" with no manual update/remove button
         (<a href="https://github.com/leeguooooo/chrome-use/issues/186">#186</a>).
         A Web Store install needs none of that — pass <code>--no-profile</code> to skip it, or undo an approved one
-        with <code>profiles remove -identifier com.leeguoo.chrome-use.connect</code> (Chrome then uninstalls the
+        with <code>profiles remove -identifier org.archemind.chrome-use.connect</code> (Chrome then uninstalls the
         policy-installed extension; re-add it from the Store).
+        The profile lists ArcheMind as its publisher. It is unsigned unless
+        <code>CHROME_USE_PROFILE_SIGN_IDENTITY</code> names a keychain identity to sign it with.
       </div>
 
       <div class="du-callout note">

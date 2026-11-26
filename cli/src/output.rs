@@ -4868,6 +4868,9 @@ Setup:
                              Store route instead); --all-profiles opens the Store page
                              in each profile; --no-open writes the policy without
                              queueing it.
+                             CHROME_USE_PROFILE_SIGN_IDENTITY=<keychain identity>
+                             CMS-signs the profile (security cms -S); unset leaves
+                             it unsigned.
   extension status           Host/relay/extension versions, driving profile, per-profile
                              coverage, and what the install policy currently costs
   extension uninstall        Remove the native-messaging host (+ tells you how to drop

@@ -531,9 +531,11 @@ extension into every Chrome profile silently. It works, but it puts Chrome in
 "Use secure DNS" (DoH) setting (#187) and marks the extension "installed by
 your administrator" — no manual update/remove button (#186). Skip it with
 `chrome-use extension install --no-profile` (Web Store route instead); undo an
-approved one with `profiles remove -identifier com.leeguoo.chrome-use.connect`,
+approved one with `profiles remove -identifier org.archemind.chrome-use.connect`,
 which also uninstalls the extension the policy installed (re-add it from the
 Store). `chrome-use extension status` reports which state the machine is in.
+The profile is published as ArcheMind and unsigned by default; set
+`CHROME_USE_PROFILE_SIGN_IDENTITY` to a keychain identity to CMS-sign it.
 
 The native-messaging host accepts **both** extension origins, so either install
 works — but prefer the Store build:

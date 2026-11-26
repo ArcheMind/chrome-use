@@ -26,7 +26,7 @@ One-time setup:
 > your organization" mode — which locks the "Use secure DNS" (DoH) setting (#187)
 > and strips the extension's manual update/remove buttons (#186). Use
 > `chrome-use extension install --no-profile` to never write it, or
-> `profiles remove -identifier com.leeguoo.chrome-use.connect` to undo it (Chrome
+> `profiles remove -identifier org.archemind.chrome-use.connect` to undo it (Chrome
 > then uninstalls the policy-installed extension — re-add it from the Store).
 
 ## Site rules and profile selection

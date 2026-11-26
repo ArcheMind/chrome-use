@@ -294,7 +294,7 @@
       <h2>Chrome 变成「由贵单位管理」／安全 DNS 被锁／扩展更新不了</h2>
       <p>
         这三件事同一个来源：macOS 上那个用来<strong>静默把扩展装进所有 profile</strong> 的策略描述文件
-        （<code>com.leeguoo.chrome-use.connect</code>）。Chrome 只要看见任何策略就进入受管理状态，随之而来：
+        （<code>org.archemind.chrome-use.connect</code>）。Chrome 只要看见任何策略就进入受管理状态，随之而来：
       </p>
       <ul>
         <li><strong>「使用安全 DNS (DoH)」被停用并锁死</strong>——依赖自定义 DoH 的站点会解析失败
@@ -311,7 +311,7 @@
 <span class="du-prompt">$</span> chrome-use extension status
 
 <span class="du-cmt"># 移除策略描述文件——自定义 DoH 立刻恢复</span>
-<span class="du-prompt">$</span> profiles remove -identifier com.leeguoo.chrome-use.connect
+<span class="du-prompt">$</span> profiles remove -identifier org.archemind.chrome-use.connect
 
 <span class="du-cmt"># Chrome 会一并卸载它装的扩展，从商店重新装一次即可（每个 profile 点一下）</span>
 <span class="du-prompt">$</span> chrome-use extension install --no-profile --all-profiles</code></pre>
