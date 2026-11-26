@@ -60,23 +60,32 @@ pub const STORE_INSTALL_URL: &str = STORE_URL;
 
 /// Stable identifiers for the generated Chrome configuration profile, so a
 /// re-install replaces (rather than duplicates) it in System Settings.
-/// Reverse-DNS of leeguoo.com, the product's home. Earlier releases shipped
-/// pwtk-branded ids ([`OLD_PROFILE_IDS`]); the UUIDs are fresh too, so macOS
-/// treats this as a new profile instead of an update to the stale one.
-const PROFILE_ID: &str = "com.leeguoo.chrome-use.connect";
+/// Reverse-DNS of archemind.org, this fork's publisher. Earlier releases
+/// shipped other ids ([`OLD_PROFILE_IDS`]); the UUIDs are fresh too, so macOS
+/// treats this as a new profile instead of an update to an older one.
+const PROFILE_ID: &str = "org.archemind.chrome-use.connect";
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-const PROFILE_UUID: &str = "5EE60001-AB00-4CCE-9E10-AAAABBBBCC01";
+const PROFILE_UUID: &str = "FF92994D-2EE2-4EAC-8C0D-F7829915C61A";
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-const PROFILE_PAYLOAD_UUID: &str = "5EE60001-AB01-4CCE-9E10-AAAABBBBCC02";
+const PROFILE_PAYLOAD_UUID: &str = "DA3FA3BC-730C-4088-8FF5-428BC334AE71";
+/// System Settings shows this as the profile's publisher.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+const PROFILE_ORGANIZATION: &str = "ArcheMind";
+/// Keychain identity to CMS-sign the profile with. Unset leaves it unsigned:
+/// a self-issued identity only turns "unsigned" into "unverified".
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+const PROFILE_SIGN_IDENTITY_ENV: &str = "CHROME_USE_PROFILE_SIGN_IDENTITY";
 
 /// Configuration-profile identifiers shipped by earlier releases: the
-/// agent-browser era and the pwtk-branded chrome-use era. The old payloads
-/// force-installed the dev extension id from a self-hosted update URL, which
-/// Chrome 149+ blocks on unmanaged machines — so an approved copy sits there
-/// silently doing nothing. Setup detects them and tells the user to remove.
+/// agent-browser era, the pwtk-branded era, and the upstream leeguoo.com id.
+/// The pwtk-era payloads force-installed the dev extension id from a
+/// self-hosted update URL, which Chrome 149+ blocks on unmanaged machines; the
+/// leeguoo.com one works but carries the upstream publisher. Setup queues the
+/// current profile next to any of them and tells the user to remove the old.
 const OLD_PROFILE_IDS: &[&str] = &[
     "work.pwtk.agent-browser.ab-connect",
     "work.pwtk.chrome-use.ab-connect",
+    "com.leeguoo.chrome-use.connect",
 ];
 
 /// `chrome-use browsers` — list the Chrome profiles whose ab-connect worker is
@@ -510,7 +519,7 @@ fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
         profiles.iter().filter(|p| p.extension.is_none()).collect();
     let with_ext = profiles.len() - missing.len();
     let policy = managed_policy_state();
-    let (_, old_ids) = approved_config_profiles();
+    let (current_approved, old_ids) = approved_config_profiles();
 
     // Path B: open the Store page inside each profile that lacks the extension.
     let mut opened: Vec<String> = Vec::new();
@@ -528,7 +537,12 @@ fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
 
     // Path A: write + open the policy profile, unless it's already doing its
     // job or the user explicitly chose the per-profile route.
-    let policy_needed = wants_policy_profile(&policy, all_profiles, no_profile);
+    let policy_needed = wants_policy_profile(
+        &policy,
+        !current_approved && !old_ids.is_empty(),
+        all_profiles,
+        no_profile,
+    );
     let mobileconfig = if policy_needed {
         Some(install_force_install_profile(no_open))
     } else {
@@ -655,15 +669,15 @@ fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
     if !old_ids.is_empty() {
         if zh {
             println!(
-                "  ! 检测到旧版本留下的过期策略描述文件（已批准但被 Chrome 屏蔽，\n\
-                 \x20   装不上任何东西）。请先删除：\n\
-                 \x20     系统设置 → 隐私与安全性 → 描述文件 → \"chrome-use connect\" → −"
+                "  ! 检测到旧版本留下的策略描述文件（不是 archemind.org 发布的那个）。\n\
+                 \x20   批准新的之后请删除旧的：\n\
+                 \x20     系统设置 → 隐私与安全性 → 描述文件 → 旧的 \"chrome-use connect\" → −"
             );
         } else {
             println!(
-                "  ! an OUTDATED policy profile from an earlier release is approved — Chrome\n\
-                 \x20   blocks its install source, so it silently does nothing. Remove it first:\n\
-                 \x20     System Settings → Privacy & Security → Profiles → \"chrome-use connect\" → −"
+                "  ! a policy profile from an earlier release (not the archemind.org one) is\n\
+                 \x20   still approved. After approving the new one, remove the old one:\n\
+                 \x20     System Settings → Privacy & Security → Profiles → older \"chrome-use connect\" → −"
             );
         }
         for id in &old_ids {
@@ -718,7 +732,7 @@ fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
                         "  A) 静默、一次覆盖全部 profile{}：批准我们刚{}的策略描述文件\n\
                          \x20    （{}）\n\
                          \x20      系统设置 → 隐私与安全性 → 描述文件\n\
-                         \x20      → 双击 \"chrome-use connect\"（leeguoo.com）→ 安装…\n\
+                         \x20      → 双击 \"chrome-use connect\"（ArcheMind）→ 安装…\n\
                          \x20    然后重启 Chrome：现有和将来新建的每个 profile 都会自动装上\n\
                          \x20    并保持更新，之后再也不用点任何东西。",
                         if cfg!(target_os = "macos") {
@@ -741,7 +755,7 @@ fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
                         "  A) Silent, all profiles at once{}: approve the policy we just {}\n\
                          \x20    ({})\n\
                          \x20      System Settings → Privacy & Security → Profiles\n\
-                         \x20      → \"chrome-use connect\" (leeguoo.com) → double-click → Install…\n\
+                         \x20      → \"chrome-use connect\" (ArcheMind) → double-click → Install…\n\
                          \x20    Then restart Chrome: every profile — current and future — gets the\n\
                          \x20    extension installed and auto-updated. Nothing else to click, ever.",
                         if cfg!(target_os = "macos") { "" } else { " (macOS)" },
@@ -1190,12 +1204,43 @@ fn install_force_install_profile(no_open: bool) -> Result<PathBuf, String> {
     let ab_dir = home.join(".chrome-use");
     std::fs::create_dir_all(&ab_dir).map_err(|e| e.to_string())?;
     let path = ab_dir.join("ab-connect.mobileconfig");
-    std::fs::write(&path, force_install_mobileconfig()).map_err(|e| e.to_string())?;
+    match std::env::var(PROFILE_SIGN_IDENTITY_ENV) {
+        Ok(identity) if !identity.trim().is_empty() => {
+            let unsigned = ab_dir.join("ab-connect.unsigned.mobileconfig");
+            std::fs::write(&unsigned, force_install_mobileconfig()).map_err(|e| e.to_string())?;
+            let signed = sign_profile(&identity, &unsigned, &path);
+            let _ = std::fs::remove_file(&unsigned);
+            signed?;
+        }
+        _ => std::fs::write(&path, force_install_mobileconfig()).map_err(|e| e.to_string())?,
+    }
     if !no_open {
         // `open` queues the profile in System Settings for one-time approval.
         let _ = std::process::Command::new("open").arg(&path).status();
     }
     Ok(path)
+}
+
+/// CMS-sign `input` into `output` with a keychain identity (`security cms -S`).
+/// A failure is an error, never a silent fall back to an unsigned profile.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn sign_profile(identity: &str, input: &Path, output: &Path) -> Result<(), String> {
+    let out = std::process::Command::new("security")
+        .args(["cms", "-S", "-N", identity, "-i"])
+        .arg(input)
+        .arg("-o")
+        .arg(output)
+        .output()
+        .map_err(|e| format!("security cms -S: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "security cms -S -N {identity:?} failed ({}): {}{}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 
 /// The `.mobileconfig` payload: a user-scope Chrome policy that force-installs
@@ -1231,8 +1276,8 @@ fn force_install_mobileconfig() -> String {
   <key>PayloadIdentifier</key><string>{PROFILE_ID}</string>
   <key>PayloadUUID</key><string>{PROFILE_UUID}</string>
   <key>PayloadDisplayName</key><string>chrome-use connect</string>
-  <key>PayloadDescription</key><string>Installs the chrome-use connect extension into every Chrome profile (current and future) so chrome-use can drive your logged-in Chrome. No token, no per-use confirmation.</string>
-  <key>PayloadOrganization</key><string>leeguoo.com</string>
+  <key>PayloadDescription</key><string>Installs the chrome-use connect extension into every Chrome profile (current and future) so chrome-use can drive your logged-in Chrome. No token, no per-use confirmation. Published by ArcheMind (archemind.org).</string>
+  <key>PayloadOrganization</key><string>{PROFILE_ORGANIZATION}</string>
   <key>PayloadScope</key><string>User</string>
   <key>PayloadRemovalDisallowed</key><false/>
 </dict>
@@ -1919,8 +1964,15 @@ fn parse_store_update_version(xml: &str) -> Option<String> {
 /// per-profile Web Store route, and didn't opt out of managed mode with
 /// `--no-profile` (#187).
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-fn wants_policy_profile(policy: &PolicyState, all_profiles: bool, no_profile: bool) -> bool {
-    *policy != PolicyState::Active && !all_profiles && !no_profile
+fn wants_policy_profile(
+    policy: &PolicyState,
+    only_old_profile: bool,
+    all_profiles: bool,
+    no_profile: bool,
+) -> bool {
+    // An active forcelist from an older profile id still needs the current
+    // profile queued, or the old publisher never leaves System Settings.
+    (*policy != PolicyState::Active || only_old_profile) && !all_profiles && !no_profile
 }
 
 /// What approving the policy profile costs the user, spelled out where they can
@@ -3770,11 +3822,12 @@ mod tests {
     }
 
     #[test]
-    fn profile_id_is_leeguoo_branded_and_distinct_from_the_stale_ones() {
-        // The product is leeguoo.com's; the pwtk-era ids live ONLY in
+    fn profile_id_is_archemind_branded_and_distinct_from_the_stale_ones() {
+        // This fork is archemind.org's; earlier ids live ONLY in
         // OLD_PROFILE_IDS so cleanup keeps recognizing them.
-        assert!(PROFILE_ID.starts_with("com.leeguoo."));
-        assert!(!PROFILE_ID.contains("pwtk"));
+        assert!(PROFILE_ID.starts_with("org.archemind."));
+        assert!(!PROFILE_ID.contains("pwtk") && !PROFILE_ID.contains("leeguoo"));
+        assert!(OLD_PROFILE_IDS.contains(&"com.leeguoo.chrome-use.connect"));
         for old in OLD_PROFILE_IDS {
             assert_ne!(PROFILE_ID, *old);
             // substring collisions would corrupt `profiles list` detection
@@ -3799,7 +3852,8 @@ mod tests {
         );
         assert!(!cfg.contains("updates.xml"), "no self-hosted update feed");
         assert!(cfg.contains(PROFILE_ID));
-        assert!(cfg.contains("leeguoo.com"));
+        assert!(cfg.contains("<key>PayloadOrganization</key><string>ArcheMind</string>"));
+        assert!(!cfg.contains("leeguoo"));
     }
 
     #[test]
@@ -3813,17 +3867,38 @@ mod tests {
             PolicyState::Unknown,
         ] {
             assert!(
-                wants_policy_profile(&policy, false, false),
+                wants_policy_profile(&policy, false, false, false),
                 "{policy:?} with no opt-out should still offer the policy"
             );
-            assert!(!wants_policy_profile(&policy, false, true), "--no-profile");
             assert!(
-                !wants_policy_profile(&policy, true, false),
+                !wants_policy_profile(&policy, false, false, true),
+                "--no-profile"
+            );
+            assert!(
+                !wants_policy_profile(&policy, false, true, false),
                 "--all-profiles picks the Web Store route"
             );
         }
         // Already doing its job — nothing to write.
-        assert!(!wants_policy_profile(&PolicyState::Active, false, false));
+        assert!(!wants_policy_profile(
+            &PolicyState::Active,
+            false,
+            false,
+            false
+        ));
+        // Active only through an older profile id: queue the current one.
+        assert!(wants_policy_profile(
+            &PolicyState::Active,
+            true,
+            false,
+            false
+        ));
+        assert!(!wants_policy_profile(
+            &PolicyState::Active,
+            true,
+            false,
+            true
+        ));
     }
 
     #[test]

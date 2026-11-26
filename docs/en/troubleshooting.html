@@ -315,7 +315,7 @@
       <h2>Chrome says "managed by your organization" / Secure DNS is locked / the extension won't update</h2>
       <p>
         All three come from one thing: the macOS configuration profile
-        (<code>com.leeguoo.chrome-use.connect</code>) that installs the extension into every profile
+        (<code>org.archemind.chrome-use.connect</code>) that installs the extension into every profile
         silently. Chrome treats <em>any</em> policy as managed mode, and that costs you:
       </p>
       <ul>
@@ -335,7 +335,7 @@
 <span class="du-prompt">$</span> chrome-use extension status
 
 <span class="du-cmt"># drop the policy profile — your custom DoH comes back immediately</span>
-<span class="du-prompt">$</span> profiles remove -identifier com.leeguoo.chrome-use.connect
+<span class="du-prompt">$</span> profiles remove -identifier org.archemind.chrome-use.connect
 
 <span class="du-cmt"># Chrome uninstalls the extension it installed; re-add it from the Store (one click per profile)</span>
 <span class="du-prompt">$</span> chrome-use extension install --no-profile --all-profiles</code></pre>

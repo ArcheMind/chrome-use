@@ -164,6 +164,8 @@ chrome-use status                 # relay, profile, extension, and session healt
 
 `chrome-use open` then drives your real, logged-in Chrome over **native messaging**: no debug port, no token, and **no "Allow remote debugging?" dialog, ever**. The raw remote-debugging-port alternative (which pops a consent dialog) is described in the [real Chrome guide](https://chrome-use.leeguoo.com/en/real-chrome.html).
 
+On macOS the setup can also queue a policy profile, published as ArcheMind (`org.archemind.chrome-use.connect`). It is unsigned unless `CHROME_USE_PROFILE_SIGN_IDENTITY` names a keychain identity to CMS-sign it with.
+
 ### Multi-profile Chrome: ChooseBrowser rules
 
 If you keep several Chrome profiles (work, personal, a client's), you already know which account each site belongs to, and you tell us with `--browser` every time. [ChooseBrowser](https://choosebrowser.leeguoo.com) is a macOS link router that stores that mapping. When it is installed, `chrome-use open <url>` without an explicit `--browser` follows the rule you already wrote for that site, and says so:
