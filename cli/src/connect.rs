@@ -24,62 +24,25 @@ pub const HOST_NAME: &str = "com.agent_browser.connect";
 pub const HOST_NAMES: &[&str] = &[HOST_NAME];
 
 /// Stable id of the `ab-connect` extension, pinned by the `key` in its
-/// manifest.json (and the signing key of the published `.crx`). Chrome only lets
-/// that extension talk to this host, and the force-install policy references it.
+/// manifest.json. This fork ships the extension for developer-mode "Load
+/// unpacked", and Chrome only lets this extension talk to our native-messaging
+/// host.
 pub const EXTENSION_ID: &str = "ciiljdlhdpfckdcfkphgmfalanpdejep";
 
-/// The Chrome Web Store assigns its own id (the manifest "key" is stripped from
-/// store uploads), so the published build has a different origin than the local
-/// Load-unpacked one. Allow both to talk to the native-messaging host.
-pub const STORE_EXTENSION_ID: &str = "knfcmbamhjmaonkfnjhldjedeobeafmk";
+/// Upstream Chrome Web Store extension id (not published by ArcheMind).
+/// Never allowed in `allowed_origins` and never installed; kept solely so
+/// `extension status` can detect it and ask the user to remove it.
+const UPSTREAM_STORE_EXTENSION_ID: &str = "knfcmbamhjmaonkfnjhldjedeobeafmk";
 
-/// Update URL the force-install policy points at. MUST be the Chrome Web Store
-/// endpoint: Chrome 149 tags any **off-Web-Store** force-installed extension
-/// `[BLOCKED]` on an unmanaged browser (verified on macOS — chrome://policy shows
-/// `[BLOCKED]…` / "Error, Warning"). Self-hosting a `.crx` therefore does NOT
-/// work on consumer Chrome; the extension must be published to the Web Store, and
-/// then this policy force-installs it silently (Web Store extensions are allowed).
-pub const UPDATE_URL: &str = "https://clients2.google.com/service/update2/crx";
-
-/// The published Chrome Web Store listing — the guaranteed one-click
-/// "Add to Chrome" path. MUST use the **published Store id**
-/// (`STORE_EXTENSION_ID`), not the dev/unpacked id (`EXTENSION_ID`), or the page
-/// 404s — that exact mix-up shipped a wrong install link to a user. Single
-/// source of truth: every user-facing "install the extension" URL uses this.
-pub const STORE_URL: &str =
-    "https://chromewebstore.google.com/detail/chrome-use/knfcmbamhjmaonkfnjhldjedeobeafmk";
-
-/// Back-compat alias for callers that referenced the (now-merged) install URL.
-pub const STORE_INSTALL_URL: &str = STORE_URL;
-
-/// Stable identifiers for the generated Chrome configuration profile, so a
-/// re-install replaces (rather than duplicates) it in System Settings.
-/// Reverse-DNS of archemind.org, this fork's publisher. Earlier releases
-/// shipped other ids ([`OLD_PROFILE_IDS`]); the UUIDs are fresh too, so macOS
-/// treats this as a new profile instead of an update to an older one.
-const PROFILE_ID: &str = "org.archemind.chrome-use.connect";
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-const PROFILE_UUID: &str = "FF92994D-2EE2-4EAC-8C0D-F7829915C61A";
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-const PROFILE_PAYLOAD_UUID: &str = "DA3FA3BC-730C-4088-8FF5-428BC334AE71";
-/// System Settings shows this as the profile's publisher.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-const PROFILE_ORGANIZATION: &str = "ArcheMind";
-/// Keychain identity to CMS-sign the profile with. Unset leaves it unsigned:
-/// a self-issued identity only turns "unsigned" into "unverified".
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-const PROFILE_SIGN_IDENTITY_ENV: &str = "CHROME_USE_PROFILE_SIGN_IDENTITY";
-
-/// Configuration-profile identifiers shipped by earlier releases: the
-/// agent-browser era, the pwtk-branded era, and the upstream leeguoo.com id.
-/// The pwtk-era payloads force-installed the dev extension id from a
-/// self-hosted update URL, which Chrome 149+ blocks on unmanaged machines; the
-/// leeguoo.com one works but carries the upstream publisher. Setup queues the
-/// current profile next to any of them and tells the user to remove the old.
-const OLD_PROFILE_IDS: &[&str] = &[
+/// Legacy macOS configuration-profile identifiers that force-installed the
+/// extension (earlier agent-browser/pwtk/leeguoo releases and earlier
+/// ArcheMind profile builds). None are generated anymore; `extension status`
+/// and `extension install` still detect them so the user can remove them.
+const LEGACY_PROFILE_IDS: &[&str] = &[
     "work.pwtk.agent-browser.ab-connect",
     "work.pwtk.chrome-use.ab-connect",
     "com.leeguoo.chrome-use.connect",
+    "org.archemind.chrome-use.connect",
 ];
 
 /// `chrome-use browsers` — list the Chrome profiles whose ab-connect worker is
@@ -175,20 +138,16 @@ pub fn run_connect(args: &[String], json: bool) {
                 println!("✓ removed ~/.chrome-use/ab-connect.mobileconfig");
             }
             if cfg!(target_os = "macos") {
-                println!(
-                    "  To fully remove the extension, delete the \"chrome-use connect\" profile\n\
-                     in System Settings → Profiles (or run: profiles remove -identifier {PROFILE_ID}).\n\
-                     That also takes Chrome out of \"managed by your organization\" mode, so the\n\
-                     \"Use secure DNS\" setting is yours again (#187) — and Chrome uninstalls the\n\
-                     extension the policy installed. To keep driving Chrome without the policy,\n\
-                     re-add the extension per profile from {STORE_URL}."
-                );
-                let (approved, old_ids) = approved_config_profiles();
-                let _ = approved;
-                for id in old_ids {
-                    println!("  Also remove the older one: profiles remove -identifier {id}");
+                let legacy_ids = approved_legacy_profiles();
+                for id in legacy_ids {
+                    println!(
+                        "  Remove legacy policy profile: System Settings → General → Device Management (or: profiles remove -identifier {id})"
+                    );
                 }
             }
+            println!(
+                "  To remove the browser extension itself, open chrome://extensions and remove chrome-use (id {EXTENSION_ID})."
+            );
         }
         return;
     }
@@ -201,6 +160,7 @@ pub fn run_connect(args: &[String], json: bool) {
     let manifests = installed_host_manifests();
     let installed = !manifests.is_empty();
     let extension_status = chrome_extension_status();
+    let upstream_extension = upstream_extension_status();
     let relay_url = relay_url();
     // Emitted and printed right next to `drivingProfileId`, so it must describe
     // THAT profile rather than whichever worker last wrote the generic sidecar.
@@ -209,18 +169,7 @@ pub fn run_connect(args: &[String], json: bool) {
     let driving_profile = driving_profile();
     let profiles = chrome_profiles();
     let policy = managed_policy_state();
-    let (_, old_ids) = approved_config_profiles();
-    // Only ask the Web Store when the numbers already disagree — the happy path
-    // stays network-free, and the answer is what decides whether the user has
-    // anything to update to at all (#186).
-    let version_mismatch = [
-        live_extension_version.as_deref(),
-        extension_status.as_ref().and_then(|s| s.version.as_deref()),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|v| v != expected_extension_version);
-    let store_extension_version = version_mismatch.then(store_extension_version).flatten();
+    let legacy_ids = approved_legacy_profiles();
     if json {
         println!(
             "{}",
@@ -232,25 +181,23 @@ pub fn run_connect(args: &[String], json: bool) {
                     "manifest": manifests.first().map(|p| p.display().to_string()),
                     "hostNames": HOST_NAMES,
                     "extensionIds": {
-                        "webStore": STORE_EXTENSION_ID,
                         "unpacked": EXTENSION_ID,
                     },
                     "extensionId": EXTENSION_ID,
                     "expectedExtensionVersion": expected_extension_version,
                     "bundledExtensionVersion": expected_extension_version,
-                    "storeExtensionVersion": store_extension_version,
                     "liveExtensionVersion": live_extension_version,
                     "relayUp": relay_url.is_some(),
                     "relayUrl": relay_url,
                     "chromeExtension": extension_status,
+                    "upstreamExtension": upstream_extension,
                     "drivingProfileId": driving_profile.as_ref().map(|(id, _)| id.clone()),
                     "drivingProfileEmail": driving_profile.as_ref().and_then(|(_, e)| e.clone()),
                     "profiles": profiles,
                     "policy": {
                         "state": policy.as_str(),
                         "staleEntry": match &policy { PolicyState::Stale(e) => Some(e.clone()), _ => None },
-                        "staleProfileIds": old_ids,
-                        "profileId": PROFILE_ID,
+                        "staleProfileIds": legacy_ids,
                     },
                 }
             }))
@@ -261,24 +208,10 @@ pub fn run_connect(args: &[String], json: bool) {
         for path in &manifests {
             println!("  {}", path.display());
         }
-        println!("  Web Store extension id: {STORE_EXTENSION_ID}");
-        println!("  unpacked/dev extension id: {EXTENSION_ID}");
+        println!("  unpacked extension id: {EXTENSION_ID}");
         println!("  bundled extension version (ships with this CLI): {expected_extension_version}");
-        // An outdated live extension used to print a plain ✓ next to a
-        // different "expected" number, leaving the reader to diff two version
-        // strings and with nothing to run (issue #183). Say which it is, and
-        // how to fix it — but only call it outdated when a NEWER build is
-        // actually published (#186): the bundled version regularly runs ahead
-        // of the Web Store, and "Update" cannot install what isn't released.
         match &live_extension_version {
-            Some(ver) => println!(
-                "{}",
-                ext_version_line(
-                    ver,
-                    expected_extension_version,
-                    store_extension_version.as_deref()
-                )
-            ),
+            Some(ver) => println!("{}", ext_version_line(ver, expected_extension_version)),
             None => {
                 println!("  live extension version: unknown (relay has not reported hello yet)")
             }
@@ -288,9 +221,6 @@ pub fn run_connect(args: &[String], json: bool) {
         } else {
             println!("  extension relay (__nm-host): not currently connected");
         }
-        // Which Chrome profile is the relay bound to (issue #60). With many
-        // profiles, this disambiguates a "logged out" result (wrong profile vs.
-        // genuinely not logged in).
         match &driving_profile {
             Some((id, Some(email))) => println!("✓ driving Chrome profile: {email} ({id})"),
             Some((id, None)) => println!(
@@ -303,17 +233,10 @@ pub fn run_connect(args: &[String], json: bool) {
             ),
         }
         if let Some(status) = extension_status {
-            print_chrome_extension_status(
-                &status,
-                expected_extension_version,
-                store_extension_version.as_deref(),
-                policy == PolicyState::Active,
-            );
+            print_chrome_extension_status(&status, expected_extension_version);
         } else {
             println!("  Chrome profile extension status: not found in any Chrome profile");
         }
-        // Per-profile coverage: with many profiles (one per account), the thing
-        // that bites is "the extension is only in SOME of them".
         let zh = ui_zh();
         let with_ext = profiles.iter().filter(|p| p.extension.is_some()).count();
         if zh {
@@ -343,83 +266,81 @@ pub fn run_connect(args: &[String], json: bool) {
                 ),
             }
         }
-        match &policy {
-            PolicyState::Active => {
-                println!(
-                    "{}",
-                    if zh {
-                        "  ✓ 静默安装策略：已生效（缺失的 profile 会在 Chrome 重启时装上）"
-                    } else {
-                        "  ✓ silent-install policy: active (missing profiles install on Chrome restart)"
-                    }
-                );
-                // The policy is also why Chrome says "managed by your
-                // organization", why the extension has no manual update/remove
-                // button (#186), and why Secure DNS is locked (#187). Status is
-                // where people come looking for that answer — so answer it here,
-                // with the way out, instead of leaving a bare ✓.
-                println!("{}", managed_mode_notice(zh));
-            }
-            PolicyState::Stale(entry) => {
-                if zh {
-                    println!(
-                        "  ! 静默安装策略：已过期（{entry}）—— 虽已批准但被 Chrome 屏蔽。\n\
-                         \x20   运行 `chrome-use extension install` 修复。"
-                    );
-                } else {
-                    println!(
-                        "  ! silent-install policy: STALE ({entry}) — approved but Chrome blocks it.\n\
-                         \x20   Run `chrome-use extension install` to fix."
-                    );
-                }
-            }
-            PolicyState::Absent => {
-                if with_ext < profiles.len() {
-                    println!(
-                        "{}",
-                        if zh {
-                            "  给缺失的 profile 装上扩展：chrome-use extension install"
-                        } else {
-                            "  Get the extension into the missing profiles: chrome-use extension install"
-                        }
-                    );
-                }
-            }
-            PolicyState::Unknown => {}
-        }
-        if !old_ids.is_empty() {
+        if let Some(up) = &upstream_extension {
             if zh {
                 println!(
-                    "  ! 检测到已批准的过期策略描述文件（{}）—— 在 系统设置 → 隐私与安全性\n\
-                     \x20   → 描述文件 中删除，或 `profiles remove -identifier <id>`",
-                    old_ids.join(", ")
+                    "  ! 检测到上游 Chrome 商店版扩展（{}）—— 请在 chrome://extensions 中移除，改用本 fork 的本地解压扩展。",
+                    up.id
                 );
             } else {
                 println!(
-                    "  ! outdated policy profile(s) approved ({}) — remove in System Settings →\n\
-                     \x20   Privacy & Security → Profiles, or `profiles remove -identifier <id>`",
-                    old_ids.join(", ")
+                    "  ! upstream Chrome Web Store extension detected ({}) — remove it at chrome://extensions and load this fork's unpacked extension instead.",
+                    up.id
+                );
+            }
+        }
+        if let PolicyState::Stale(entry) = &policy {
+            if zh {
+                println!(
+                    "  ! 检测到旧版强制安装策略（{entry}）—— 请在 系统设置 → 通用 → 设备管理 中删除对应的描述文件。"
+                );
+            } else {
+                println!(
+                    "  ! legacy force-install policy detected ({entry}) — remove its configuration profile in System Settings → General → Device Management."
+                );
+            }
+        }
+        if !legacy_ids.is_empty() {
+            if zh {
+                println!(
+                    "  ! 检测到旧版策略描述文件（{}）—— 请在 系统设置 → 通用 → 设备管理 中删除，或运行 `profiles remove -identifier <id>`",
+                    legacy_ids.join(", ")
+                );
+            } else {
+                println!(
+                    "  ! legacy policy profile(s) installed ({}) — remove in System Settings → General → Device Management, or `profiles remove -identifier <id>`",
+                    legacy_ids.join(", ")
                 );
             }
         }
     } else {
-        println!("✗ not installed. Run: chrome-use connect --install");
+        println!("✗ not installed. Run: chrome-use extension install");
     }
 }
 
-/// `extension install [--no-open] [--all-profiles] [--no-profile]` — the guided
-/// setup. `--no-profile` never writes the macOS policy profile, so Chrome never
-/// enters managed mode (#187); the Web Store route covers the install instead.
-///
-/// Everything that CAN be automatic is: the native-messaging host (user-level,
-/// shared by every profile) is written outright, and the state of every Chrome
-/// profile + the install policy is detected and reported. What remains is the
-/// one action Chrome's security model reserves for the human, and the guide
-/// makes that a single decision:
-///   A) approve the policy profile once → Chrome silently installs the
-///      extension into EVERY profile, current and future (macOS), or
-///   B) `--all-profiles` → the Web Store page opens inside each missing
-///      profile and the user clicks "Add to Chrome" in each.
+/// Locate the fork's unpacked `extensions/ab-connect` directory when available
+/// alongside the binary, in `CHROME_USE_EXTENSION_DIR`, or in the current repo.
+fn find_unpacked_extension_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("CHROME_USE_EXTENSION_DIR") {
+        let p = PathBuf::from(dir);
+        if p.join("manifest.json").is_file() {
+            return Some(p);
+        }
+    }
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(bin_dir) = exe.parent() {
+            if let Some(parent) = bin_dir.parent() {
+                candidates.push(parent.join("chrome-extension"));
+                candidates.push(parent.join("extensions").join("ab-connect"));
+            }
+            if let Some(grand) = bin_dir.parent().and_then(|p| p.parent()) {
+                candidates.push(grand.join("extensions").join("ab-connect"));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("extensions").join("ab-connect"));
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.join("manifest.json").is_file())
+}
+
+/// `extension install [--no-open]` — registers the native-messaging host for
+/// our unpacked extension id ([`EXTENSION_ID`]) and guides developer-mode
+/// "Load unpacked" at `chrome://extensions`. Never generates or opens a macOS
+/// `.mobileconfig` profile.
 fn run_install(args: &[String], json: bool) {
     let host = install_native_host();
     if let Err(e) = &host {
@@ -427,121 +348,17 @@ fn run_install(args: &[String], json: bool) {
         return;
     }
     let host_paths = host.unwrap_or_default();
-
-    #[cfg(target_os = "windows")]
-    {
-        let _ = args;
-        run_install_windows(json, &host_paths);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        run_install_unix(args, json, host_paths);
-        // With a real terminal (install.sh wires /dev/tty in), ask once whether
-        // chrome-use may auto-restart Chrome to remove the debugging banner and
-        // remember the answer for later agent-driven connects (#banner). No-op
-        // in --json / piped / CI installs.
-        if !json {
-            crate::silence::offer_install_time_consent();
-        }
-    }
-}
-
-/// Windows `extension install`: the native-messaging host is registered in the
-/// registry above; there's no macOS-style force-install policy, so guide the
-/// user to add the extension from the Chrome Web Store once.
-#[cfg(target_os = "windows")]
-fn run_install_windows(json: bool, host_paths: &[String]) {
-    let store_url = format!("https://chromewebstore.google.com/detail/{STORE_EXTENSION_ID}");
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string(&serde_json::json!({
-                "success": true,
-                "data": {
-                    "installed": host_paths,
-                    "extensionId": STORE_EXTENSION_ID,
-                    "storeUrl": store_url,
-                    "platform": "windows",
-                    "note": "native-messaging host registered in the Windows registry; \
-                             add the extension from the Chrome Web Store (Windows has no \
-                             managed-policy force-install path).",
-                }
-            }))
-            .unwrap_or_default()
-        );
-        return;
-    }
-    let zh = ui_zh();
-    if zh {
-        println!("chrome-use 安装向导（Windows）\n");
-        println!("[1/2] native-messaging host（注册到 Windows 注册表）");
-        println!("  ✓ 已注册（{} 项浏览器注册表键）", host_paths.len());
-        println!("\n[2/2] 安装扩展");
-        println!("  Windows 没有 macOS 那套静默强制安装，请手动从 Chrome 应用商店安装一次：");
-        println!("  {store_url}");
-        println!("\n装好扩展后，回终端跑 `chrome-use open <url>` 就能驱动你的 Chrome。");
-    } else {
-        println!("chrome-use setup — connect your real Chrome (Windows)\n");
-        println!("[1/2] native-messaging host (registered in the Windows registry)");
-        println!(
-            "  ✓ registered ({} browser registry {})",
-            host_paths.len(),
-            if host_paths.len() == 1 { "key" } else { "keys" }
-        );
-        println!("\n[2/2] install the extension");
-        println!("  Windows has no silent force-install policy — add the extension once from the Chrome Web Store:");
-        println!("  {store_url}");
-        println!("\nThen run `chrome-use open <url>` to drive your Chrome.");
-    }
-}
-
-/// macOS/Linux `extension install`: native host written, then force-install
-/// policy (macOS) or per-profile Web Store opens are guided.
-#[cfg(not(target_os = "windows"))]
-fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
     let no_open = args.iter().any(|a| a == "--no-open");
-    let all_profiles = args.iter().any(|a| a == "--all-profiles");
-    // Opting out of the managed-policy route entirely (#187): approving it puts
-    // Chrome in "managed by your organization" mode, which Chrome uses to
-    // disable settings it reserves on managed browsers — Secure DNS (DoH) among
-    // them, which broke DoH-dependent sites for the reporter. Users who want
-    // the Web-Store-only path must be able to say so up front.
-    let no_profile = args.iter().any(|a| a == "--no-profile");
-
+    let ext_dir = find_unpacked_extension_dir();
     let profiles = chrome_profiles();
-    let missing: Vec<&ChromeProfileInfo> =
-        profiles.iter().filter(|p| p.extension.is_none()).collect();
-    let with_ext = profiles.len() - missing.len();
+    let with_ext = profiles.iter().filter(|p| p.extension.is_some()).count();
+    let upstream_extension = upstream_extension_status();
     let policy = managed_policy_state();
-    let (current_approved, old_ids) = approved_config_profiles();
+    let legacy_ids = approved_legacy_profiles();
 
-    // Path B: open the Store page inside each profile that lacks the extension.
-    let mut opened: Vec<String> = Vec::new();
-    if all_profiles {
-        for (i, p) in missing.iter().enumerate() {
-            if i > 0 {
-                // Chrome races when many windows spawn at once; pace the opens.
-                std::thread::sleep(std::time::Duration::from_millis(900));
-            }
-            if open_store_in_profile(p) {
-                opened.push(p.dir.clone());
-            }
-        }
+    if !no_open && !json {
+        open_chrome_extensions();
     }
-
-    // Path A: write + open the policy profile, unless it's already doing its
-    // job or the user explicitly chose the per-profile route.
-    let policy_needed = wants_policy_profile(
-        &policy,
-        !current_approved && !old_ids.is_empty(),
-        all_profiles,
-        no_profile,
-    );
-    let mobileconfig = if policy_needed {
-        Some(install_force_install_profile(no_open))
-    } else {
-        None
-    };
 
     if json {
         println!(
@@ -550,19 +367,15 @@ fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
                 "success": true,
                 "data": {
                     "installed": host_paths,
-                    "extensionId": STORE_EXTENSION_ID,
-                    "updateUrl": UPDATE_URL,
+                    "extensionId": EXTENSION_ID,
+                    "extensionDir": ext_dir.as_ref().map(|p| p.display().to_string()),
+                    "profiles": profiles,
+                    "upstreamExtension": upstream_extension,
                     "policy": {
                         "state": policy.as_str(),
                         "staleEntry": match &policy { PolicyState::Stale(e) => Some(e.clone()), _ => None },
-                        "staleProfileIds": old_ids,
-                        "profileId": PROFILE_ID,
+                        "staleProfileIds": legacy_ids,
                     },
-                    "noProfile": no_profile,
-                    "profile": mobileconfig.as_ref().and_then(|r| r.as_ref().ok().map(|p| p.display().to_string())),
-                    "profileError": mobileconfig.as_ref().and_then(|r| r.as_ref().err().cloned()),
-                    "profiles": profiles,
-                    "openedStorePageIn": opened,
                 }
             }))
             .unwrap_or_default()
@@ -570,23 +383,22 @@ fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
         return;
     }
 
-    // -- The human-facing guide (localized to the user's locale). ------------
     let zh = ui_zh();
     if zh {
         println!("chrome-use 安装向导 — 连接你的 Chrome\n");
-        println!("[1/3] native messaging host（所有 profile 共享）");
-        println!("  ✓ 已自动装好（{} 个 manifest）", host_paths.len());
+        println!("[1/2] native-messaging host（仅允许本 fork 扩展 {EXTENSION_ID}）");
+        println!("  ✓ 已安装（{} 项配置）", host_paths.len());
         println!(
-            "\n[2/3] 你的 Chrome profile（找到 {} 个，{} 个已装扩展）",
+            "\n[2/2] 在 Chrome 加载已解压的扩展（找到 {} 个 profile，{} 个已装扩展）",
             profiles.len(),
             with_ext
         );
     } else {
         println!("chrome-use setup — connect your real Chrome\n");
-        println!("[1/3] native-messaging host (shared by every profile)");
-        println!("  ✓ installed ({} manifest(s))", host_paths.len());
+        println!("[1/2] native-messaging host (allows only unpacked extension {EXTENSION_ID})");
+        println!("  ✓ installed ({} registration(s))", host_paths.len());
         println!(
-            "\n[2/3] your Chrome profiles ({} found, {} with the extension)",
+            "\n[2/2] load the unpacked extension in Chrome ({} profile(s) found, {} with extension)",
             profiles.len(),
             with_ext
         );
@@ -606,217 +418,71 @@ fn run_install_unix(args: &[String], json: bool, host_paths: Vec<String>) {
             ),
         }
     }
-    if profiles.is_empty() {
-        println!(
-            "  {}",
-            if zh {
-                "（没有找到 Chrome profile —— Chrome 装了吗？）"
-            } else {
-                "(no Chrome profiles found — is Chrome installed?)"
-            }
-        );
-    }
 
-    // Enterprise-managed Chrome that BLOCKS our extension ("您的管理员已屏蔽此
-    // 内容"): the Web Store install will just fail, so don't send the user there.
-    // Explain the block + the escape hatches (allowlist / CDP path / unmanaged
-    // Chrome) and stop. Only when nothing is installed yet — if some profile
-    // already has it, the block doesn't matter for this run.
     if with_ext == 0 && extension_blocked_by_policy() {
         print_blocked_by_policy_guidance(zh);
         return;
     }
 
-    // Fast path (one click, Codex-parity): exactly one profile is missing the
-    // extension and we're on an interactive terminal — open the Web Store page
-    // right there and wait for it to connect, skipping the multi-step policy /
-    // System-Settings approval wall entirely. The Web Store install auto-updates
-    // forever, so the user never updates the extension by hand. The full A/B
-    // guide below still covers the multi-profile / silent-policy cases.
-    if !all_profiles
-        && policy != PolicyState::Active
-        && interactive_tty()
-        && missing.len() == 1
-        && open_store_and_wait(missing[0], zh)
-    {
-        println!(
-            "\n[3/3] {}",
-            if zh {
-                "✓ 已连接！扩展来自 Chrome 应用商店，之后由 Chrome 自动更新，你什么都不用管。\n  现在就能用了： chrome-use open <url>"
-            } else {
-                "✓ Connected! The extension is from the Web Store and Chrome keeps it\n  auto-updated — nothing to maintain. Ready to go: chrome-use open <url>"
-            }
-        );
-        return;
+    if zh {
+        println!("\n  步骤：");
+        println!("  1. 在 Chrome 打开 chrome://extensions");
+        println!("  2. 打开右上角「开发者模式」");
+        println!("  3. 点「加载已解压的扩展程序」，选择扩展目录：");
+        if let Some(dir) = &ext_dir {
+            println!("     {}", dir.display());
+        } else {
+            println!("     extensions/ab-connect");
+        }
+    } else {
+        println!("\n  Steps:");
+        println!("  1. Open chrome://extensions in Chrome");
+        println!("  2. Turn on \"Developer mode\" (top right)");
+        println!("  3. Click \"Load unpacked\" and select the extension folder:");
+        if let Some(dir) = &ext_dir {
+            println!("     {}", dir.display());
+        } else {
+            println!("     extensions/ab-connect");
+        }
     }
-    // If the fast path didn't fire or didn't connect in time, the full A/B guide
-    // below covers the multi-profile / silent-policy cases.
 
-    println!(
-        "\n[3/3] {}",
-        if zh {
-            "把扩展装进缺失的 profile"
-        } else {
-            "get the extension into the missing profiles"
-        }
-    );
-    if !old_ids.is_empty() {
+    if let Some(up) = &upstream_extension {
         if zh {
             println!(
-                "  ! 检测到旧版本留下的策略描述文件（不是 archemind.org 发布的那个）。\n\
-                 \x20   批准新的之后请删除旧的：\n\
-                 \x20     系统设置 → 隐私与安全性 → 描述文件 → 旧的 \"chrome-use connect\" → −"
+                "\n  ! 检测到上游 Chrome 商店版扩展（{}），请在 chrome://extensions 中将其移除。",
+                up.id
             );
         } else {
             println!(
-                "  ! a policy profile from an earlier release (not the archemind.org one) is\n\
-                 \x20   still approved. After approving the new one, remove the old one:\n\
-                 \x20     System Settings → Privacy & Security → Profiles → older \"chrome-use connect\" → −"
+                "\n  ! Upstream Chrome Web Store extension detected ({}); remove it in chrome://extensions.",
+                up.id
             );
         }
-        for id in &old_ids {
+    }
+    if !legacy_ids.is_empty() {
+        if zh {
+            println!(
+                "\n  ! 检测到旧版策略描述文件（{}），请在 系统设置 → 通用 → 设备管理 中删除：",
+                legacy_ids.join(", ")
+            );
+        } else {
+            println!(
+                "\n  ! Legacy configuration profile(s) detected ({}); remove in System Settings → General → Device Management:",
+                legacy_ids.join(", ")
+            );
+        }
+        for id in &legacy_ids {
             println!("     (or: profiles remove -identifier {id})");
         }
     }
-    if all_profiles {
-        if zh {
-            println!(
-                "  → 已在 {} 个 profile 里打开商店安装页：{}\n\
-                 \x20   在每个窗口点一次「加入 Chrome」即可（Cmd+` 在窗口间切换）。",
-                opened.len(),
-                opened.join(", ")
-            );
-            if opened.len() < missing.len() {
-                println!(
-                    "  ! 有 {} 个 profile 没能自动打开 —— 请自行在其中访问\n\
-                     \x20   {STORE_URL}",
-                    missing.len() - opened.len()
-                );
-            }
-        } else {
-            println!(
-                "  → opened the Web Store install page in {} profile(s): {}\n\
-                 \x20   Press \"Add to Chrome\" in each window (Cmd+` cycles through them).",
-                opened.len(),
-                opened.join(", ")
-            );
-            if opened.len() < missing.len() {
-                println!(
-                    "  ! {} profile(s) could not be opened automatically — visit\n\
-                     \x20   {STORE_URL} in them yourself.",
-                    missing.len() - opened.len()
-                );
-            }
-        }
-    } else if policy == PolicyState::Active {
-        if zh {
-            println!("  ✓ 静默安装策略已生效。重启一次 Chrome，缺失的 profile 会全部自动装上。");
-        } else {
-            println!(
-                "  ✓ the silent-install policy is active. Restart Chrome once and every\n\
-                 \x20   missing profile installs the extension automatically."
-            );
-        }
-    } else {
-        match mobileconfig {
-            Some(Ok(path)) => {
-                if zh {
-                    println!("  二选一：");
-                    println!(
-                        "  A) 静默、一次覆盖全部 profile{}：批准我们刚{}的策略描述文件\n\
-                         \x20    （{}）\n\
-                         \x20      系统设置 → 隐私与安全性 → 描述文件\n\
-                         \x20      → 双击 \"chrome-use connect\"（ArcheMind）→ 安装…\n\
-                         \x20    然后重启 Chrome：现有和将来新建的每个 profile 都会自动装上\n\
-                         \x20    并保持更新，之后再也不用点任何东西。",
-                        if cfg!(target_os = "macos") {
-                            ""
-                        } else {
-                            "（仅 macOS）"
-                        },
-                        if no_open { "写好" } else { "打开" },
-                        path.display()
-                    );
-                    println!("{}", managed_mode_tradeoff(zh));
-                    println!(
-                        "  B) 每个 profile 点一下：chrome-use extension install --all-profiles\n\
-                         \x20    会在每个缺失的 profile 里打开商店安装页 —— 逐个点「加入 Chrome」。\n\
-                         \x20    Chrome 不会进入受管理状态，扩展仍由商店自动更新。"
-                    );
-                } else {
-                    println!("  Pick ONE:");
-                    println!(
-                        "  A) Silent, all profiles at once{}: approve the policy we just {}\n\
-                         \x20    ({})\n\
-                         \x20      System Settings → Privacy & Security → Profiles\n\
-                         \x20      → \"chrome-use connect\" (ArcheMind) → double-click → Install…\n\
-                         \x20    Then restart Chrome: every profile — current and future — gets the\n\
-                         \x20    extension installed and auto-updated. Nothing else to click, ever.",
-                        if cfg!(target_os = "macos") { "" } else { " (macOS)" },
-                        if no_open { "wrote" } else { "opened" },
-                        path.display()
-                    );
-                    println!("{}", managed_mode_tradeoff(zh));
-                    println!(
-                        "  B) One click per profile: chrome-use extension install --all-profiles\n\
-                         \x20    opens the Web Store page inside each missing profile — press\n\
-                         \x20    \"Add to Chrome\" in each. Chrome stays unmanaged and the Store\n\
-                         \x20    keeps the extension updated."
-                    );
-                }
-                if cfg!(target_os = "macos") && !no_open && interactive_tty() {
-                    guide_through_approval(zh);
-                }
-            }
-            Some(Err(e)) => {
-                if zh {
-                    println!("  ! 策略描述文件写入失败：{e}");
-                    println!(
-                        "  退路：chrome-use extension install --all-profiles（每个 profile\n\
-                         \x20 点一下），或自行在各 profile 里打开 {STORE_URL}"
-                    );
-                } else {
-                    println!("  ! could not write the policy profile: {e}");
-                    println!(
-                        "  Fallback: chrome-use extension install --all-profiles (one click per\n\
-                         \x20 profile), or open {STORE_URL} in each profile yourself."
-                    );
-                }
-            }
-            // `--no-profile`: the user opted out of managed mode, so there is no
-            // policy to approve — say what to do instead of printing nothing (#187).
-            None => {
-                if zh {
-                    println!(
-                        "  已跳过策略描述文件（--no-profile）：Chrome 不会进入受管理状态，\n\
-                         \x20 「使用安全 DNS」也不受影响。改为每个 profile 手动装一次扩展：\n\
-                         \x20   chrome-use extension install --all-profiles\n\
-                         \x20   （或自行在各 profile 里打开 {STORE_URL} 点「加入 Chrome」）"
-                    );
-                } else {
-                    println!(
-                        "  Policy profile skipped (--no-profile): Chrome stays unmanaged and your\n\
-                         \x20 \"Use secure DNS\" setting is untouched. Install the extension per\n\
-                         \x20 profile instead:\n\
-                         \x20   chrome-use extension install --all-profiles\n\
-                         \x20   (or open {STORE_URL} in each profile and press \"Add to Chrome\")"
-                    );
-                }
-            }
-        }
-    }
+
+    #[cfg(not(target_os = "windows"))]
+    crate::silence::offer_install_time_consent();
 
     if zh {
-        println!(
-            "\n验证：chrome-use browsers\n\
-             （profile 开着窗口时才会出现在列表里 —— 扩展只在运行中的 profile 里活动）"
-        );
+        println!("\n验证：chrome-use browsers");
     } else {
-        println!(
-            "\nverify:  chrome-use browsers\n\
-             (a profile appears there once one of its windows is open — the extension\n\
-             \x20only runs in profiles that are running)"
-        );
+        println!("\nverify:  chrome-use browsers");
     }
 }
 
@@ -840,193 +506,6 @@ pub fn ui_zh() -> bool {
         .filter_map(|v| std::env::var(v).ok())
         .find(|v| !v.is_empty())
         .is_some_and(|v| v.to_lowercase().starts_with("zh"))
-}
-
-/// The closed loop around the ONE manual step — this is where users get lost:
-/// `open <file>.mobileconfig` only QUEUES the profile. No window appears,
-/// System Settings does not open itself, and the queued item silently EXPIRES
-/// after ~8 minutes. Left alone, most people never find it. So: land the user
-/// on the exact Settings pane, wait right here for the approval to appear,
-/// restart Chrome for them (session preserved) so the policy applies NOW
-/// instead of "someday", and show the extension reaching their profiles until
-/// coverage is done. TTY-only; JSON/agent/`--no-open` runs skip it.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn guide_through_approval(zh: bool) {
-    use std::io::Write as _;
-    use std::time::{Duration, Instant};
-
-    // Deep-link straight to the pane the queued profile is sitting in.
-    open_url("x-apple.systempreferences:com.apple.preferences.configurationprofiles");
-
-    if zh {
-        eprintln!(
-            "\n  系统设置已打开并停在「描述文件」面板。在「已下载」下面\n\
-             \x20 双击 \"chrome-use connect\" → 安装…（macOS 会要求输入 Mac 密码 ——\n\
-             \x20 这是 Apple 的批准步骤，我们看不到你的密码）。\n\
-             \x20 我在这里等你。（Ctrl-C 可以稍后再装；上面的 B 方案也随时可用。）"
-        );
-        eprint!("  等待批准 ");
-    } else {
-        eprintln!(
-            "\n  System Settings is open on the Profiles pane. Under \"Downloaded\",\n\
-             \x20 double-click \"chrome-use connect\" → Install… (macOS asks for your Mac\n\
-             \x20 password — that's Apple's approval step, not something we see).\n\
-             \x20 I'll wait here. (Ctrl-C to finish later; option B above also works.)"
-        );
-        eprint!("  waiting for the approval ");
-    }
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let mut approved = false;
-    while Instant::now() < deadline {
-        if approved_config_profiles().0 {
-            approved = true;
-            break;
-        }
-        eprint!(".");
-        let _ = std::io::stderr().flush();
-        std::thread::sleep(Duration::from_secs(2));
-    }
-    if !approved {
-        if zh {
-            eprintln!(
-                "\n  ! 5 分钟内没有等到批准 —— 待安装的描述文件可能已过期（macOS 约 8\n\
-                 \x20   分钟后丢弃）。重新运行 `chrome-use extension install` 再排一次即可。"
-            );
-        } else {
-            eprintln!(
-                "\n  ! not approved within 5 minutes — the queued profile may have expired\n\
-                 \x20   (macOS drops it after ~8). Re-run `chrome-use extension install` to\n\
-                 \x20   queue it again."
-            );
-        }
-        return;
-    }
-    eprintln!(
-        "{}",
-        if zh {
-            " ✓ 已批准"
-        } else {
-            " ✓ approved"
-        }
-    );
-
-    // The approval lands in managed preferences asynchronously; confirm Chrome
-    // will actually see it before promising anything.
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline && managed_policy_state() != PolicyState::Active {
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    if managed_policy_state() != PolicyState::Active {
-        if zh {
-            eprintln!(
-                "  ! 批准成功，但策略还没同步到 Chrome 的受管配置 —— 等一两分钟后\n\
-                 \x20   自行重启 Chrome 即可。"
-            );
-        } else {
-            eprintln!(
-                "  ! approved, but the policy hasn't reached Chrome's managed preferences\n\
-                 \x20   yet — give it a minute, then restart Chrome yourself."
-            );
-        }
-        return;
-    }
-    eprintln!(
-        "{}",
-        if zh {
-            "  ✓ 策略已生效 —— Chrome 会把扩展装进每一个 profile"
-        } else {
-            "  ✓ policy active — Chrome now installs the extension into every profile"
-        }
-    );
-
-    // Apply it NOW instead of leaving a "restart Chrome later" chore.
-    eprint!(
-        "{}",
-        if zh {
-            "  现在重启 Chrome 让它立即生效（标签页会自动恢复）？[Y/n] "
-        } else {
-            "  Restart Chrome to apply it (your tabs are restored automatically)? [Y/n] "
-        }
-    );
-    let _ = std::io::stderr().flush();
-    let mut input = String::new();
-    let restart = std::io::stdin().read_line(&mut input).is_ok() && {
-        let a = input.trim().to_lowercase();
-        a.is_empty() || a == "y" || a == "yes"
-    };
-    if !restart {
-        eprintln!(
-            "{}",
-            if zh {
-                "  好的 —— 下次重启 Chrome 时扩展会自动装上。"
-            } else {
-                "  OK — the extension installs on Chrome's next restart."
-            }
-        );
-        return;
-    }
-    match crate::silence::restart_chrome_preserving_session() {
-        Ok(true) => {}
-        Ok(false) => {
-            eprintln!(
-                "{}",
-                if zh {
-                    "  Chrome 没在运行 —— 每个 profile 会在打开时自动装上扩展。"
-                } else {
-                    "  Chrome isn't running — each profile picks the extension up when opened."
-                }
-            );
-            return;
-        }
-        Err(e) => {
-            eprintln!("  ! {e}");
-            return;
-        }
-    }
-
-    // Chrome applies the forcelist per profile as each profile session starts,
-    // so restored profiles fill in over the next seconds — show it happening.
-    eprint!(
-        "{}",
-        if zh {
-            "  Chrome 已重启；正在看着扩展铺到各个 profile "
-        } else {
-            "  Chrome restarted; watching the extension reach your profiles "
-        }
-    );
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let (mut done, mut total) = (0usize, 0usize);
-    while Instant::now() < deadline {
-        let profiles = chrome_profiles();
-        total = profiles.len();
-        done = profiles.iter().filter(|p| p.extension.is_some()).count();
-        if total > 0 && done == total {
-            break;
-        }
-        eprint!(".");
-        let _ = std::io::stderr().flush();
-        std::thread::sleep(Duration::from_secs(3));
-    }
-    eprintln!();
-    if total > 0 && done == total {
-        if zh {
-            eprintln!("  ✓ 全部 {total} 个 profile 都装上扩展了。安装完成。");
-        } else {
-            eprintln!("  ✓ all {total} profiles have the extension. Setup complete.");
-        }
-    } else if zh {
-        eprintln!(
-            "  ✓ 目前 {done}/{total} 个 profile 已装上。其余的会在你下次打开它们的\n\
-             \x20   瞬间自动装上（Chrome 按 profile 加载时应用策略）—— 之后再也不用\n\
-             \x20   点任何东西。"
-        );
-    } else {
-        eprintln!(
-            "  ✓ {done}/{total} profiles have it so far. The rest install the moment you\n\
-             \x20   next open them (Chrome applies the policy per profile as it loads) —\n\
-             \x20   nothing more to click, ever."
-        );
-    }
 }
 
 /// Write the launcher script + native-messaging host manifest(s) (macOS/Linux),
@@ -1080,16 +559,7 @@ fn install_native_host_unix(
         }
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         for host in HOST_NAMES {
-            let manifest = serde_json::json!({
-                "name": host,
-                "description": "chrome-use connect — native messaging host",
-                "path": launcher.display().to_string(),
-                "type": "stdio",
-                "allowed_origins": [
-                    format!("chrome-extension://{EXTENSION_ID}/"),
-                    format!("chrome-extension://{STORE_EXTENSION_ID}/"),
-                ],
-            });
+            let manifest = native_host_manifest_json(host, &launcher.display().to_string());
             let body = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
             let path = dir.join(format!("{host}.json"));
             std::fs::write(&path, &body).map_err(|e| e.to_string())?;
@@ -1100,6 +570,20 @@ fn install_native_host_unix(
         return Err("no Chrome/Chromium NativeMessagingHosts directory found".into());
     }
     Ok(written)
+}
+
+/// Build the native-messaging host manifest JSON. Only our fork's unpacked
+/// extension id ([`EXTENSION_ID`]) is allowed to connect.
+fn native_host_manifest_json(host: &str, executable_path: &str) -> serde_json::Value {
+    serde_json::json!({
+        "name": host,
+        "description": "chrome-use connect — native messaging host",
+        "path": executable_path,
+        "type": "stdio",
+        "allowed_origins": [
+            format!("chrome-extension://{EXTENSION_ID}/"),
+        ],
+    })
 }
 
 /// Windows: write host manifest(s) under `~/.chrome-use` whose `path` points
@@ -1114,16 +598,7 @@ fn install_native_host_windows(
 ) -> Result<Vec<String>, String> {
     let mut registered = Vec::new();
     for host in HOST_NAMES {
-        let manifest = serde_json::json!({
-            "name": host,
-            "description": "chrome-use connect — native messaging host",
-            "path": exe.display().to_string(),
-            "type": "stdio",
-            "allowed_origins": [
-                format!("chrome-extension://{EXTENSION_ID}/"),
-                format!("chrome-extension://{STORE_EXTENSION_ID}/"),
-            ],
-        });
+        let manifest = native_host_manifest_json(host, &exe.display().to_string());
         let body = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
         let manifest_path = ab_dir.join(format!("{host}.json"));
         std::fs::write(&manifest_path, &body).map_err(|e| e.to_string())?;
@@ -1182,110 +657,9 @@ fn win_reg_delete(key: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Write a Chrome configuration profile that force-installs `ab-connect` from
-/// [`UPDATE_URL`], and (unless `no_open`) `open` it so the user approves it once
-/// in System Settings. Returns the profile path. macOS only — elsewhere it
-/// returns an error and the caller prints the manual fallback.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn install_force_install_profile(no_open: bool) -> Result<PathBuf, String> {
-    if !cfg!(target_os = "macos") {
-        return Err("force-install profile is macOS-only; on Linux set Chrome's \
-                    ExtensionInstallForcelist policy JSON, or Load unpacked from chrome://extensions"
-            .into());
-    }
-    let home = dirs::home_dir().ok_or("no home dir")?;
-    let ab_dir = home.join(".chrome-use");
-    std::fs::create_dir_all(&ab_dir).map_err(|e| e.to_string())?;
-    let path = ab_dir.join("ab-connect.mobileconfig");
-    match std::env::var(PROFILE_SIGN_IDENTITY_ENV) {
-        Ok(identity) if !identity.trim().is_empty() => {
-            // `security cms` leaves a partial output on failure; only a
-            // successful signature may replace the profile.
-            let unsigned = ab_dir.join("ab-connect.unsigned.mobileconfig");
-            let signed = ab_dir.join("ab-connect.signed.mobileconfig");
-            std::fs::write(&unsigned, force_install_mobileconfig()).map_err(|e| e.to_string())?;
-            let result = sign_profile(&identity, &unsigned, &signed)
-                .and_then(|()| std::fs::rename(&signed, &path).map_err(|e| e.to_string()));
-            let _ = std::fs::remove_file(&unsigned);
-            let _ = std::fs::remove_file(&signed);
-            result?;
-        }
-        _ => std::fs::write(&path, force_install_mobileconfig()).map_err(|e| e.to_string())?,
-    }
-    if !no_open {
-        // `open` queues the profile in System Settings for one-time approval.
-        let _ = std::process::Command::new("open").arg(&path).status();
-    }
-    Ok(path)
-}
-
-/// CMS-sign `input` into `output` with a keychain identity (`security cms -S`).
-/// A failure is an error, never a silent fall back to an unsigned profile.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn sign_profile(identity: &str, input: &Path, output: &Path) -> Result<(), String> {
-    let out = std::process::Command::new("security")
-        .args(["cms", "-S", "-N", identity, "-i"])
-        .arg(input)
-        .arg("-o")
-        .arg(output)
-        .output()
-        .map_err(|e| format!("security cms -S: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "security cms -S -N {identity:?} failed ({}): {}{}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout).trim(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(())
-}
-
-/// The `.mobileconfig` payload: a user-scope Chrome policy that force-installs
-/// the extension from the Chrome Web Store. User scope installs without admin —
-/// just a one-time approval click. Must use the STORE id (the Web Store update
-/// server serves the published extension under the id it assigned, not the local
-/// Load-unpacked id).
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn force_install_mobileconfig() -> String {
-    let forcelist = format!("{STORE_EXTENSION_ID};{UPDATE_URL}");
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>PayloadContent</key>
-  <array>
-    <dict>
-      <key>PayloadType</key><string>com.google.Chrome</string>
-      <key>PayloadVersion</key><integer>1</integer>
-      <key>PayloadIdentifier</key><string>{PROFILE_ID}.chrome</string>
-      <key>PayloadUUID</key><string>{PROFILE_PAYLOAD_UUID}</string>
-      <key>PayloadEnabled</key><true/>
-      <key>PayloadDisplayName</key><string>chrome-use connect (Chrome)</string>
-      <key>ExtensionInstallForcelist</key>
-      <array>
-        <string>{forcelist}</string>
-      </array>
-    </dict>
-  </array>
-  <key>PayloadType</key><string>Configuration</string>
-  <key>PayloadVersion</key><integer>1</integer>
-  <key>PayloadIdentifier</key><string>{PROFILE_ID}</string>
-  <key>PayloadUUID</key><string>{PROFILE_UUID}</string>
-  <key>PayloadDisplayName</key><string>chrome-use connect</string>
-  <key>PayloadDescription</key><string>Installs the chrome-use connect extension into every Chrome profile (current and future) so chrome-use can drive your logged-in Chrome. No token, no per-use confirmation. Published by ArcheMind (archemind.org).</string>
-  <key>PayloadOrganization</key><string>{PROFILE_ORGANIZATION}</string>
-  <key>PayloadScope</key><string>User</string>
-  <key>PayloadRemovalDisallowed</key><false/>
-</dict>
-</plist>
-"#
-    )
-}
-
-/// Remove the generated `.mobileconfig` file (the profile itself is removed by
-/// the user from System Settings, or via `profiles remove`).
+/// Remove any leftover `.mobileconfig` file written by an earlier version (the
+/// installed profile itself is removed by the user from System Settings, or
+/// via `profiles remove`).
 fn remove_force_install_profile() -> bool {
     dirs::home_dir()
         .map(|h| h.join(".chrome-use").join("ab-connect.mobileconfig"))
@@ -1681,19 +1055,41 @@ fn chrome_extension_status() -> Option<ChromeExtensionStatus> {
     chrome_profiles().into_iter().find_map(|p| p.extension)
 }
 
-/// State of the ExtensionInstallForcelist policy Chrome actually sees (merged
-/// managed preferences), which decides whether the silent all-profiles install
-/// path is live.
+fn upstream_extension_status() -> Option<ChromeExtensionStatus> {
+    for root in chrome_profile_roots() {
+        let Ok(text) = std::fs::read_to_string(root.join("Local State")) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let Some(cache) = value
+            .pointer("/profile/info_cache")
+            .and_then(|v| v.as_object())
+        else {
+            continue;
+        };
+        for dir in cache.keys() {
+            for file in ["Secure Preferences", "Preferences"] {
+                if let Some(status) =
+                    upstream_extension_status_from_file(&root.join(dir).join(file))
+                {
+                    return Some(status);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// State of any leftover Chrome ExtensionInstallForcelist policy on macOS.
+/// This fork installs via developer-mode "Load unpacked", so any remaining
+/// force-install entry for chrome-use is stale and should be removed.
 #[derive(Debug, Clone, PartialEq)]
 enum PolicyState {
-    /// Forcelist carries the Web Store id + Web Store update URL — Chrome
-    /// installs the extension into every profile on its own.
-    Active,
-    /// A forcelist entry for OUR extension exists but is wrong (old dev id, or
-    /// a self-hosted update URL Chrome 149+ blocks). Approved yet inert — the
-    /// worst state, because it LOOKS done. Carries the offending entry.
+    /// A legacy forcelist entry for chrome-use is still active in Managed Preferences.
     Stale(String),
-    /// No forcelist entry for our extension.
+    /// No chrome-use forcelist entry.
     Absent,
     /// Not macOS, or managed preferences unreadable.
     Unknown,
@@ -1702,7 +1098,6 @@ enum PolicyState {
 impl PolicyState {
     fn as_str(&self) -> &'static str {
         match self {
-            PolicyState::Active => "active",
             PolicyState::Stale(_) => "stale",
             PolicyState::Absent => "absent",
             PolicyState::Unknown => "unknown",
@@ -1710,30 +1105,15 @@ impl PolicyState {
     }
 }
 
-/// Read the forcelist Chrome sees from macOS managed preferences (user scope,
-/// then device scope). `defaults read` fails when the key is absent, which maps
-/// to `Absent`; corporate forcelists for OTHER extensions are ignored.
-/// Whether this Chrome has our extension force-installed by policy.
-///
-/// It changes what the user can DO about a stale extension: a policy install
-/// has no per-row update control and no Remove button, so "open
-/// chrome://extensions and hit Update" is advice they cannot follow on the
-/// extension itself. Reported by users as "chrome-use 管理之后就没法手动升级了".
-pub fn extension_is_policy_installed() -> bool {
-    matches!(managed_policy_state(), PolicyState::Active)
-}
-
 fn managed_policy_state() -> PolicyState {
     if !cfg!(target_os = "macos") {
         return PolicyState::Unknown;
     }
-    let expected = format!("{STORE_EXTENSION_ID};{UPDATE_URL}");
     let user = std::env::var("USER").unwrap_or_default();
     let domains = [
         format!("/Library/Managed Preferences/{user}/com.google.Chrome"),
         "/Library/Managed Preferences/com.google.Chrome".to_string(),
     ];
-    let mut stale: Option<String> = None;
     for domain in domains {
         let Ok(out) = std::process::Command::new("defaults")
             .args(["read", &domain, "ExtensionInstallForcelist"])
@@ -1745,312 +1125,74 @@ fn managed_policy_state() -> PolicyState {
             continue;
         }
         let text = String::from_utf8_lossy(&out.stdout);
-        if text.contains(&expected) {
-            return PolicyState::Active;
-        }
         for line in text.lines() {
             let entry = line
                 .trim()
                 .trim_matches(|c| c == '"' || c == ',' || c == ';');
             let is_ours = entry.contains(EXTENSION_ID)
-                || entry.contains(STORE_EXTENSION_ID)
+                || entry.contains(UPSTREAM_STORE_EXTENSION_ID)
                 || entry.contains("agent-browser");
             if is_ours && entry.contains(';') {
-                stale = Some(entry.trim_matches('"').to_string());
+                return PolicyState::Stale(entry.trim_matches('"').to_string());
             }
         }
     }
-    match stale {
-        Some(entry) => PolicyState::Stale(entry),
-        None => PolicyState::Absent,
-    }
+    PolicyState::Absent
 }
 
-/// What a live extension version actually means, given the build this CLI
-/// bundles AND the newest build published on the Chrome Web Store.
-///
-/// The middle case is the one that matters: a Web Store user is pinned to the
-/// newest **published** build, which is regularly older than the version in
-/// this repo — whenever a bundled build is waiting on Web Store review. #186
-/// was the worst of it: 0.5.16 bundled against a Store still serving 0.5.12.
-/// Calling that "OUTDATED" and telling them to hit Update sends them after a
-/// build that does not exist yet.
+/// How the live unpacked extension version compares to the build bundled with
+/// this CLI.
 #[derive(Debug, PartialEq)]
 pub enum ExtVersionVerdict {
     /// Live == bundled.
     Current,
-    /// Live is behind a build the user can actually install today.
-    BehindStore { store: String },
-    /// Live IS the newest published build; the bundled one isn't out yet.
-    NewestPublished { store: String },
-    /// Live is newer than anything published, yet still behind the bundled
-    /// build — an intermediate unpacked build. Saying "you're on the published
-    /// build" here would be false, so it gets its own verdict.
-    AheadOfStore { store: String },
-    /// Behind the bundled build, and the Store version is unknown (offline).
-    BehindBundledStoreUnknown,
-    /// Live is newer than the bundled build (unpacked dev build).
+    /// Live is behind the bundled unpacked build.
+    BehindBundled,
+    /// Live is newer than the bundled build.
     AheadOfBundled,
 }
 
-/// Classify the live extension version. `store` is the newest version the Web
-/// Store serves, when we managed to ask.
-pub fn classify_ext_version(live: &str, bundled: &str, store: Option<&str>) -> ExtVersionVerdict {
+pub fn classify_ext_version(live: &str, bundled: &str) -> ExtVersionVerdict {
     if live == bundled {
         return ExtVersionVerdict::Current;
     }
     if crate::upgrade::version_is_newer(live, bundled) {
         return ExtVersionVerdict::AheadOfBundled;
     }
-    match store {
-        Some(s) if crate::upgrade::version_is_newer(s, live) => ExtVersionVerdict::BehindStore {
-            store: s.to_string(),
-        },
-        Some(s) if s == live => ExtVersionVerdict::NewestPublished {
-            store: s.to_string(),
-        },
-        Some(s) => ExtVersionVerdict::AheadOfStore {
-            store: s.to_string(),
-        },
-        None => ExtVersionVerdict::BehindBundledStoreUnknown,
-    }
+    ExtVersionVerdict::BehindBundled
 }
 
-/// The `live extension version:` line for `extension status`, phrased by what
-/// the user can actually do about it.
-pub fn ext_version_line(live: &str, bundled: &str, store: Option<&str>) -> String {
-    match classify_ext_version(live, bundled, store) {
+pub fn ext_version_line(live: &str, bundled: &str) -> String {
+    match classify_ext_version(live, bundled) {
         ExtVersionVerdict::Current => format!("✓ live extension version: {live}"),
-        ExtVersionVerdict::AheadOfBundled => format!(
-            "✓ live extension version: {live} (newer than the {bundled} this CLI bundles — \
-             unpacked dev build)"
-        ),
-        ExtVersionVerdict::BehindStore { store } => format!(
-            "  ! live extension version: {live} — OUTDATED, the Web Store serves {store}.\n\
-             \x20   Update it at chrome://extensions (turn on Developer mode → Update), or \
-             reload the unpacked build."
-        ),
-        ExtVersionVerdict::NewestPublished { store } => format!(
-            "✓ live extension version: {live} — the newest build published on the Web Store \
-             ({store}).\n\
-             \x20   This CLI bundles {bundled}, which isn't published yet: there is nothing to \
-             update to,\n\
-             \x20   and nothing is broken. To run the bundled build now, load \
-             extensions/ab-connect unpacked."
-        ),
-        ExtVersionVerdict::AheadOfStore { store } => format!(
-            "✓ live extension version: {live} — ahead of everything published on the Web Store \
-             ({store}),\n\
-             \x20   behind the {bundled} this CLI bundles: an intermediate unpacked build."
-        ),
-        ExtVersionVerdict::BehindBundledStoreUnknown => format!(
-            "  live extension version: {live} (this CLI bundles {bundled}; couldn't reach the \
-             Web Store\n\
-             \x20   to see which build is published — offline?). If a newer one exists: \
-             chrome://extensions\n\
-             \x20   → Developer mode → Update."
-        ),
-    }
-}
-
-/// Ask the Chrome Web Store's update service which version it currently serves
-/// for our extension. Best-effort and short-fused: this only runs when the live
-/// version already differs from the bundled one, and any failure (offline, CI,
-/// proxy) degrades to `None` rather than blocking a diagnostic command.
-/// `curl` matches how the CLI does its other version checks (see `upgrade`).
-/// `prodversion` only gates `minimum_chrome_version` constraints; ab-connect
-/// declares none, and the service answers with the newest published version
-/// even for prodversion=90 — so a fixed value is safe here. Were that ever to change, the service replies
-/// `noupdate`, which degrades to "Store version unknown", never a false claim.
-pub fn store_extension_version() -> Option<String> {
-    let url = format!(
-        "{UPDATE_URL}?response=updatecheck&prodversion=140.0&acceptformat=crx3\
-         &x=id%3D{STORE_EXTENSION_ID}%26uc"
-    );
-    let out = std::process::Command::new("curl")
-        .args(["-fsSL", "--max-time", "4", &url])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    parse_store_update_version(&String::from_utf8_lossy(&out.stdout))
-}
-
-/// The published version, from a cache that expires after twelve hours.
-///
-/// [`store_extension_version`] shells out to `curl` with a 4s budget. That is
-/// fine for `doctor`, which the user ran on purpose, and far too expensive for
-/// anything on a command's path — so callers that want the fact opportunistically
-/// use this. A miss still pays the fetch once; everything for the next twelve
-/// hours is a small file read.
-pub fn cached_store_extension_version() -> Option<String> {
-    let path = relay_url_path().with_file_name("store-ext-version");
-    const TTL: std::time::Duration = std::time::Duration::from_secs(12 * 60 * 60);
-    if let Ok(meta) = std::fs::metadata(&path) {
-        if meta
-            .modified()
-            .ok()
-            .and_then(|m| m.elapsed().ok())
-            .is_some_and(|age| age < TTL)
-        {
-            let cached = std::fs::read_to_string(&path).ok()?.trim().to_string();
-            // An empty file is a remembered "the lookup failed" — honour the TTL
-            // rather than retrying the network on every failing command.
-            return (!cached.is_empty()).then_some(cached);
+        ExtVersionVerdict::AheadOfBundled => {
+            format!("✓ live extension version: {live} (newer than the {bundled} this CLI bundles)")
         }
+        ExtVersionVerdict::BehindBundled => format!(
+            "  ! live extension version: {live} — behind the {bundled} this CLI bundles.\n\
+             \x20   Reload the unpacked extension at chrome://extensions (Developer mode → reload)."
+        ),
     }
-    let fetched = store_extension_version();
-    let _ = std::fs::write(&path, fetched.as_deref().unwrap_or(""));
-    fetched
 }
 
-/// How to actually pull an extension update on THIS machine.
-///
-/// A policy install has no update control on the extension's own row and no
-/// Remove button — telling those users to "hit Update" points at a button that
-/// is not there. The toolbar-level Update still works, and so does restarting
-/// Chrome.
 pub fn update_instruction() -> String {
-    if extension_is_policy_installed() {
-        "this profile has the extension installed by policy, so its own row has no update or \
-         remove control. Use chrome://extensions → enable Developer mode → the **Update** \
-         button in the toolbar (not the extension row), or restart Chrome. Chrome also updates \
-         policy-installed extensions on its own schedule and grants new permissions without \
-         asking."
-            .to_string()
-    } else {
-        "chrome://extensions → Developer mode → Update (a reload is enough for an unpacked \
-         build, which never updates itself)."
-            .to_string()
-    }
+    "chrome://extensions → Developer mode → reload the unpacked chrome-use extension".to_string()
 }
 
-/// One line naming the installed and published extension versions, when the
-/// installed one is genuinely behind something the user can install today.
-///
-/// `None` in every other case, including "we could not ask the store" — being
-/// behind the version this CLI bundles is the normal state for Web Store users
-/// and not a problem to report (#186).
 pub fn outdated_extension_note() -> Option<String> {
     let live = relay_ext_version_driving()?;
     let bundled = env!("AB_CONNECT_VERSION");
-    if !crate::upgrade::version_is_newer(bundled, &live) {
+    if classify_ext_version(&live, bundled) != ExtVersionVerdict::BehindBundled {
         return None;
     }
-    match classify_ext_version(&live, bundled, cached_store_extension_version().as_deref()) {
-        ExtVersionVerdict::BehindStore { store } => Some(format!(
-            "\nThe ab-connect extension driving this browser is {live}; the Web Store serves \
-             {store}. Relay failures like this one are what those builds keep fixing, so update \
-             before digging further: {}",
-            update_instruction()
-        )),
-        _ => None,
-    }
+    Some(format!(
+        "\nThe unpacked ab-connect extension driving this browser is {live}; this CLI bundles \
+         {bundled}. Reload it before digging further: {}",
+        update_instruction()
+    ))
 }
 
-/// Pull `version="x.y.z"` out of the update service's XML response. The
-/// `updatecheck` element carries it; `status="noupdate"`/error responses don't,
-/// and yield `None`.
-fn parse_store_update_version(xml: &str) -> Option<String> {
-    let tag = xml.split("<updatecheck").nth(1)?;
-    let v = tag.split("version=\"").nth(1)?;
-    let v = v.split('"').next()?.trim();
-    (!v.is_empty() && v.chars().next().is_some_and(|c| c.is_ascii_digit())).then(|| v.to_string())
-}
-
-/// Should this `extension install` run write + queue the macOS policy profile?
-/// Only when it isn't already doing its job, the user didn't pick the
-/// per-profile Web Store route, and didn't opt out of managed mode with
-/// `--no-profile` (#187).
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn wants_policy_profile(
-    policy: &PolicyState,
-    only_old_profile: bool,
-    all_profiles: bool,
-    no_profile: bool,
-) -> bool {
-    // An active forcelist from an older profile id still needs the current
-    // profile queued, or the old publisher never leaves System Settings.
-    (*policy != PolicyState::Active || only_old_profile) && !all_profiles && !no_profile
-}
-
-/// What approving the policy profile costs the user, spelled out where they can
-/// still say no. Chrome treats ANY policy as "managed by your organization",
-/// and on a managed browser it locks settings it doesn't let managed users
-/// change — Secure DNS (DoH) is the one that bit #187 — and marks the extension
-/// "installed by your administrator", which removes the manual update/remove
-/// buttons (#186). Neither is something we can policy our way out of: the
-/// managed badge IS the force-install mechanism. So disclose it and give the
-/// exit.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn managed_mode_tradeoff(zh: bool) -> String {
-    if zh {
-        format!(
-            "     代价（批准前请先读）：Chrome 会变成「由贵单位管理」状态 ——\n\
-             \x20      · 「使用安全 DNS (DoH)」会被 Chrome 停用并锁死（#187）；自定义 DoH\n\
-             \x20        依赖者（如访问 linux.do）请改选 B。\n\
-             \x20      · 扩展会显示「由管理员安装」：没有手动更新/删除按钮（#186），\n\
-             \x20        更新交给 Chrome 自动进行（约每 5 小时一次，商店源）。\n\
-             \x20      随时可退出：profiles remove -identifier {PROFILE_ID}\n\
-             \x20      （或跳过这一步：chrome-use extension install --no-profile）"
-        )
-    } else {
-        format!(
-            "     What it costs (read before approving): Chrome switches to \"managed by\n\
-             \x20      your organization\" —\n\
-             \x20      · Chrome disables and locks the \"Use secure DNS\" (DoH) setting (#187);\n\
-             \x20        if you rely on a custom DoH resolver, pick B instead.\n\
-             \x20      · The extension shows as \"installed by your administrator\": no manual\n\
-             \x20        update/remove button (#186); Chrome auto-updates it from the Web\n\
-             \x20        Store (~every 5h) instead.\n\
-             \x20      Reversible any time: profiles remove -identifier {PROFILE_ID}\n\
-             \x20      (or skip this step up front: chrome-use extension install --no-profile)"
-        )
-    }
-}
-
-/// The consequences of a live force-install policy, printed by `extension
-/// status` — the two things users file issues about (#186 "the extension is
-/// managed and I can't update it", #187 "Secure DNS is locked") plus how to
-/// update now and how to leave managed mode without losing the extension.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn managed_mode_notice(zh: bool) -> String {
-    if zh {
-        format!(
-            "  ! 因此 Chrome 处于「由贵单位管理」状态，代价有两个：\n\
-             \x20   · 扩展显示「由管理员安装」——没有手动更新/删除按钮（#186）。\n\
-             \x20     更新由 Chrome 自动从商店拉取（约每 5 小时）；想立刻更新：\n\
-             \x20     chrome://extensions → 打开右上角「开发者模式」→ 点「更新」。\n\
-             \x20   · 「使用安全 DNS (DoH)」被 Chrome 停用并锁死（#187）。\n\
-             \x20   想退出受管理状态（自定义 DoH 会恢复）：\n\
-             \x20     profiles remove -identifier {PROFILE_ID}\n\
-             \x20   注意：移除策略后 Chrome 会一并卸载它装的扩展。之后在每个 profile 里\n\
-             \x20   打开 {STORE_URL}\n\
-             \x20   点一次「加入 Chrome」即可 —— 同一个扩展，照样自动更新，且可自行管理。"
-        )
-    } else {
-        format!(
-            "  ! That policy is also why Chrome is \"managed by your organization\":\n\
-             \x20   · the extension shows as \"installed by your administrator\" — no manual\n\
-             \x20     update/remove button (#186). Chrome auto-updates it from the Web Store\n\
-             \x20     (~every 5h); to update now: chrome://extensions → Developer mode →\n\
-             \x20     Update.\n\
-             \x20   · Chrome disables and locks the \"Use secure DNS\" (DoH) setting (#187).\n\
-             \x20   To leave managed mode (your custom DoH comes back):\n\
-             \x20     profiles remove -identifier {PROFILE_ID}\n\
-             \x20   Removing the policy also uninstalls the extension it installed — re-add it\n\
-             \x20   per profile from {STORE_URL}\n\
-             \x20   (\"Add to Chrome\"): same extension, still auto-updating, yours to manage."
-        )
-    }
-}
-
-/// Whether an enterprise/managed-Chrome policy BLOCKS our extension — the
-/// "您的管理员已屏蔽此内容 / Your administrator has blocked this" case (distinct
-/// from force-install). True when our id is in `ExtensionInstallBlocklist`, or
-/// the blocklist is `*` (block-all) and our id is not in
-/// `ExtensionInstallAllowlist`. macOS only (reads Managed Preferences); returns
-/// false elsewhere or when no such policy is present, so it never false-positives
-/// on an unmanaged machine.
+/// Whether an enterprise/managed-Chrome policy BLOCKS our unpacked extension.
 fn extension_blocked_by_policy() -> bool {
     if !cfg!(target_os = "macos") {
         return false;
@@ -2074,8 +1216,7 @@ fn extension_blocked_by_policy() -> bool {
         if blocklist.is_empty() {
             continue;
         }
-        let ours_listed =
-            blocklist.contains(STORE_EXTENSION_ID) || blocklist.contains(EXTENSION_ID);
+        let ours_listed = blocklist.contains(EXTENSION_ID);
         let block_all = blocklist
             .lines()
             .any(|l| l.trim().trim_matches(|c| c == '"' || c == ',') == "*");
@@ -2084,9 +1225,7 @@ fn extension_blocked_by_policy() -> bool {
         }
         if block_all {
             let allowlist = read(domain, "ExtensionInstallAllowlist");
-            let allowed =
-                allowlist.contains(STORE_EXTENSION_ID) || allowlist.contains(EXTENSION_ID);
-            if !allowed {
+            if !allowlist.contains(EXTENSION_ID) {
                 return true;
             }
         }
@@ -2094,66 +1233,57 @@ fn extension_blocked_by_policy() -> bool {
     false
 }
 
-/// Print the "your admin blocked this extension" guidance — enterprise policy we
-/// can't (and shouldn't) override, plus the escape hatches. Returns nothing; the
-/// caller stops the normal install flow after this.
 fn print_blocked_by_policy_guidance(zh: bool) {
     if zh {
         println!(
-            "\n⚠ 你的 Chrome 由所在组织托管，其策略「屏蔽」了本扩展（ID: {STORE_EXTENSION_ID}）。\n\
+            "\n⚠ 你的 Chrome 由所在组织托管，其策略「屏蔽」了本扩展（ID: {EXTENSION_ID}）。\n\
              \x20 这是企业策略，我们无法也不应绕过。三选一即可继续用 chrome-use："
         );
         println!(
             "  A) 让 IT / 管理员把本扩展加入白名单：在 Chrome 的\n\
-             \x20    ExtensionInstallAllowlist 策略里加上 {STORE_EXTENSION_ID}。"
+             \x20    ExtensionInstallAllowlist 策略里加上 {EXTENSION_ID}。"
         );
         println!(
             "  B) 不用扩展，直接走 CDP：用 --remote-debugging-port 启动 Chrome，或\n\
-             \x20    `chrome-use open --launch <url>`（无需扩展；首次会弹一次\n\
-             \x20    「允许远程调试？」，点一下允许即可）。见 chrome-use.leeguoo.com/real-chrome.html"
+             \x20    `chrome-use open --launch <url>`。"
         );
         println!("  C) 换一个个人 / 未托管的 Chrome 或 profile（没被企业策略纳管的）。");
     } else {
         println!(
             "\n⚠ Your Chrome is managed by your organization, and its policy BLOCKS this\n\
-             \x20 extension (ID: {STORE_EXTENSION_ID}). That's enterprise policy — we can't and\n\
+             \x20 extension (ID: {EXTENSION_ID}). That's enterprise policy — we can't and\n\
              \x20 shouldn't override it. Pick ONE to keep using chrome-use:"
         );
         println!(
-            "  A) Ask IT/your admin to allowlist it: add {STORE_EXTENSION_ID} to Chrome's\n\
+            "  A) Ask IT/your admin to allowlist it: add {EXTENSION_ID} to Chrome's\n\
              \x20    ExtensionInstallAllowlist policy."
         );
         println!(
             "  B) Skip the extension — drive Chrome over CDP: launch with\n\
-             \x20    --remote-debugging-port, or `chrome-use open --launch <url>` (no extension;\n\
-             \x20    click \"Allow\" on Chrome's remote-debugging prompt once). See\n\
-             \x20    chrome-use.leeguoo.com/real-chrome.html"
+             \x20    --remote-debugging-port, or `chrome-use open --launch <url>`."
         );
         println!("  C) Use a personal / unmanaged Chrome or profile (not enrolled in your org).");
     }
 }
 
-/// Which of our configuration profiles the user has APPROVED in System
-/// Settings (macOS `profiles list`): (current id approved, old ids present).
-fn approved_config_profiles() -> (bool, Vec<&'static str>) {
+/// Legacy configuration profiles still installed in macOS System Settings.
+fn approved_legacy_profiles() -> Vec<&'static str> {
     if !cfg!(target_os = "macos") {
-        return (false, Vec::new());
+        return Vec::new();
     }
     let Ok(out) = std::process::Command::new("profiles").arg("list").output() else {
-        return (false, Vec::new());
+        return Vec::new();
     };
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let approved = text.contains(PROFILE_ID);
-    let old = OLD_PROFILE_IDS
+    LEGACY_PROFILE_IDS
         .iter()
         .copied()
         .filter(|id| text.contains(id))
-        .collect();
-    (approved, old)
+        .collect()
 }
 
 /// Is a Chrome-family browser process alive at all? The extension relay can
@@ -2281,126 +1411,91 @@ pub(crate) fn launch_chrome_for_relay(selector: Option<&str>) -> Option<String> 
     }
 }
 
-/// Open the Web Store install page inside one specific Chrome profile, so the
-/// user's only remaining action is "Add to Chrome" in that window. (The Store
-/// button itself cannot be automated: Chrome detaches debuggers on
-/// chromewebstore pages, and off-store force-install is blocked — this
-/// one-click-per-profile flow is the floor the browser's security model allows.)
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn open_store_in_profile(profile: &ChromeProfileInfo) -> bool {
-    let root = Path::new(&profile.root);
-    let profile_arg = format!("--profile-directory={}", profile.dir);
+/// Open `chrome://extensions` in the user's Chrome browser. Best-effort; no-op
+/// when `AGENT_BROWSER_NO_AUTO_OPEN` is set.
+pub fn open_chrome_extensions() {
+    if std::env::var("AGENT_BROWSER_NO_AUTO_OPEN").is_ok() {
+        return;
+    }
     #[cfg(target_os = "macos")]
     {
-        let app = match root.file_name().and_then(|s| s.to_str()) {
-            Some("Chrome") => "Google Chrome",
-            Some("Chrome Beta") => "Google Chrome Beta",
-            Some("Chrome Canary") => "Google Chrome Canary",
-            Some("Chromium") => "Chromium",
-            _ => return false,
-        };
-        std::process::Command::new("open")
-            .args(["-na", app, "--args", &profile_arg, STORE_URL])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        for app in [
+            "Google Chrome",
+            "Google Chrome Beta",
+            "Google Chrome Canary",
+            "Chromium",
+        ] {
+            let bin = PathBuf::from(format!("/Applications/{app}.app/Contents/MacOS/{app}"));
+            if !bin.is_file() {
+                continue;
+            }
+            let running = std::process::Command::new("pgrep")
+                .args(["-x", app])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if running {
+                let _ = std::process::Command::new(&bin)
+                    .arg("chrome://extensions")
+                    .status();
+                let _ = std::process::Command::new("open")
+                    .args(["-a", app])
+                    .status();
+            } else {
+                let _ = std::process::Command::new("open")
+                    .args(["-a", app, "--args", "chrome://extensions"])
+                    .status();
+            }
+            return;
+        }
+        let _ = std::process::Command::new("open")
+            .args(["-a", "Google Chrome", "--args", "chrome://extensions"])
+            .status();
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let bin = match root.file_name().and_then(|s| s.to_str()) {
-            Some("google-chrome") => "google-chrome",
-            Some("google-chrome-beta") => "google-chrome-beta",
-            Some("google-chrome-unstable") => "google-chrome-unstable",
-            Some("chromium") => "chromium",
-            _ => return false,
-        };
-        std::process::Command::new(bin)
-            .args([&profile_arg, STORE_URL])
-            .spawn()
-            .is_ok()
+        for bin in [
+            "google-chrome",
+            "google-chrome-beta",
+            "chromium",
+            "chromium-browser",
+        ] {
+            if std::process::Command::new(bin)
+                .arg("chrome://extensions")
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = (root, profile_arg);
-        false
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", "chrome", "chrome://extensions"])
+            .status();
     }
-}
-
-/// One-click, Codex-parity fast path: open the Web Store "Add to Chrome" page in
-/// `profile` and wait (polling the relay's `hello`) until the extension
-/// connects, with a live progress line and a green "Connected" light. Returns
-/// true once connected. Installing from the Web Store means Chrome auto-updates
-/// the extension forever — the user never updates it by hand.
-fn open_store_and_wait(profile: &ChromeProfileInfo, zh: bool) -> bool {
-    use std::io::Write as _;
-    use std::time::{Duration, Instant};
-
-    // Already connected (relay saw a hello)? Nothing to do.
-    if relay_ext_version().is_some() && relay_url_path().exists() {
-        return true;
-    }
-    if !open_store_in_profile(profile) {
-        return false;
-    }
-    if zh {
-        eprintln!(
-            "\n  已在你的 Chrome（{}）打开扩展商店页。点一下「加入 Chrome」即可 ——\n\
-             \x20 装好后 Chrome 会一直自动帮你更新它，你再也不用手动升级。",
-            profile.label()
-        );
-        eprint!("  等待连接 ");
-    } else {
-        eprintln!(
-            "\n  Opened the Web Store page in your Chrome ({}). Click \"Add to Chrome\" —\n\
-             \x20 once installed, Chrome keeps it auto-updated, so you never update it by hand.",
-            profile.label()
-        );
-        eprint!("  waiting for the connection ");
-    }
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while Instant::now() < deadline {
-        if relay_ext_version().is_some() {
-            eprintln!(
-                "{}",
-                if zh {
-                    " ✓ 已连接"
-                } else {
-                    " ✓ Connected"
-                }
-            );
-            return true;
-        }
-        eprint!(".");
-        let _ = std::io::stderr().flush();
-        std::thread::sleep(Duration::from_secs(2));
-    }
-    eprintln!(
-        "{}",
-        if zh {
-            " （还没连上 —— 点了「加入 Chrome」了吗？下面还有备选方案）"
-        } else {
-            " (not connected yet — did you click \"Add to Chrome\"? options below)"
-        }
-    );
-    false
 }
 
 fn chrome_extension_status_from_file(path: &Path) -> Option<ChromeExtensionStatus> {
+    extension_status_from_file_by_id(path, EXTENSION_ID)
+}
+
+fn upstream_extension_status_from_file(path: &Path) -> Option<ChromeExtensionStatus> {
+    extension_status_from_file_by_id(path, UPSTREAM_STORE_EXTENSION_ID)
+}
+
+fn extension_status_from_file_by_id(path: &Path, id: &str) -> Option<ChromeExtensionStatus> {
     let text = std::fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    for id in [STORE_EXTENSION_ID, EXTENSION_ID] {
-        if let Some(settings) = value
-            .pointer(&format!("/extensions/settings/{id}"))
-            .and_then(|v| v.as_object())
-        {
-            return Some(parse_chrome_extension_status(
-                id,
-                &serde_json::Value::Object(settings.clone()),
-                path,
-            ));
-        }
-    }
-    None
+    let settings = value
+        .pointer(&format!("/extensions/settings/{id}"))
+        .and_then(|v| v.as_object())?;
+    Some(parse_chrome_extension_status(
+        id,
+        &serde_json::Value::Object(settings.clone()),
+        path,
+    ))
 }
 
 fn parse_chrome_extension_status(
@@ -2462,92 +1557,23 @@ fn parse_chrome_extension_status(
     }
 }
 
-/// What to tell a user whose live extension is behind the published build.
-///
-/// Split by install route (#190). A Store install has a per-extension Update
-/// control and a permissions prompt to accept, so naming them is actionable. A
-/// policy force-install has neither: the row is greyed out under "installed by
-/// your administrator", Chrome grants new permissions itself, and updates land
-/// on Chrome's own schedule. Telling THAT user to "accept pending permissions"
-/// sends them looking for a button that does not exist on their screen.
-fn stale_extension_hint(live: &str, store: &str, managed_install: bool) -> String {
-    if managed_install {
-        format!(
-            "! active extension {live} is older than the published {store}. It was installed by \
-             policy, so Chrome updates it on its own schedule and grants any new permissions \
-             without asking — there is nothing to accept.\n\
-             \x20   To pull it now: chrome://extensions → enable Developer mode → Update \
-             (the toolbar button; the extension's own row has no update control), or restart \
-             Chrome."
-        )
-    } else {
-        format!(
-            "! active extension {live} is older than the published {store}; open \
-             chrome://extensions, accept pending permissions/reload, or restart Chrome"
-        )
-    }
-}
-
-/// Same split for an update Chrome has already downloaded but not activated.
-/// Restarting Chrome applies it either way; only the "accept permissions" half
-/// is Store-install-specific.
-fn pending_update_hint(active: &str, downloaded: &str, managed_install: bool) -> String {
-    if managed_install {
-        format!(
-            "! Chrome has a pending extension update: active {active} -> downloaded \
-             {downloaded}; restart Chrome to apply it (policy-installed: no permission \
-             prompt to accept)"
-        )
-    } else {
-        format!(
-            "! Chrome has a pending extension update: active {active} -> downloaded \
-             {downloaded}; restart Chrome or accept pending permissions"
-        )
-    }
-}
-
-fn print_chrome_extension_status(
-    status: &ChromeExtensionStatus,
-    expected_version: &str,
-    store_version: Option<&str>,
-    managed_install: bool,
-) {
-    let source = if status.id == STORE_EXTENSION_ID {
-        "Web Store"
-    } else {
-        "unpacked/dev"
-    };
+fn print_chrome_extension_status(status: &ChromeExtensionStatus, expected_version: &str) {
     println!(
-        "  Chrome profile extension: {} ({source}, id {})",
+        "  Chrome profile extension: {} (unpacked, id {})",
         status.name.as_deref().unwrap_or("unknown"),
         status.id
     );
     if let Some(ver) = &status.version {
         println!("  active manifest version: {ver}");
-        // Only nag when a newer build is actually installable — being behind
-        // the bundled version while sitting on the newest PUBLISHED one is the
-        // normal state for Web Store users, not a problem to fix (#186).
-        if let ExtVersionVerdict::BehindStore { store } =
-            classify_ext_version(ver, expected_version, store_version)
-        {
-            println!("{}", stale_extension_hint(ver, &store, managed_install));
-        }
-    }
-    if let Some(idle) = &status.idle_version {
-        if status.version.as_deref() != Some(idle.as_str()) {
+        if classify_ext_version(ver, expected_version) == ExtVersionVerdict::BehindBundled {
             println!(
-                "{}",
-                pending_update_hint(
-                    status.version.as_deref().unwrap_or("unknown"),
-                    idle,
-                    managed_install,
-                )
+                "! active extension {ver} is older than bundled {expected_version}; reload it at chrome://extensions"
             );
         }
     }
     if !status.disable_reasons.is_empty() {
         println!(
-            "! extension has disable reasons: {} (open chrome://extensions/?id={} and accept permissions/enable it)",
+            "! extension has disable reasons: {} (open chrome://extensions/?id={} and enable it)",
             status.disable_reasons.join(", "),
             status.id
         );
@@ -2613,17 +1639,15 @@ pub fn open_url(url: &str) {
     let _ = cmd.arg(url).status();
 }
 
-/// Message for when the relay can't be reached AND the host wasn't registered —
-/// i.e. the user hasn't set the extension up. By the time this shows we've
-/// already registered the host and opened the Store page, so the ask is a single
-/// click — never "quit and restart Chrome with a debug port".
+/// Message for when the relay can't be reached AND the host wasn't registered.
 pub fn extension_not_installed_message() -> String {
+    let dir_hint = find_unpacked_extension_dir()
+        .map(|p| format!("\n  Extension folder: {}", p.display()))
+        .unwrap_or_default();
     format!(
-        "chrome-use couldn't reach your Chrome — the browser extension isn't connected yet.\n\n\
-         I registered the native-messaging host for you and opened the Chrome Web Store install \
-         page. Click \"Add to Chrome\" there, then re-run your command:\n  {STORE_INSTALL_URL}\n\n\
-         Use several Chrome profiles? `chrome-use extension install` sets it up for ALL of \
-         them at once (one policy approval instead of a click per profile).\n\n\
+        "chrome-use couldn't reach your Chrome — the unpacked browser extension ({EXTENSION_ID}) isn't connected yet.\n\n\
+         I registered the native-messaging host for you and opened chrome://extensions.\n\
+         Turn on Developer mode, click \"Load unpacked\", and select the chrome-use extension folder.{dir_hint}\n\n\
          Prefer a throwaway browser instead? `chrome-use --launch --profile auto open <url>` \
          launches a separate Chrome that keeps your login."
     )
@@ -3463,17 +2487,20 @@ mod tests {
             name: Some(format!("name-{dir}")),
             email: email.map(ToString::to_string),
             extension: with_ext.then(|| ChromeExtensionStatus {
-                id: "knfcmbamhjmaonkfnjhldjedeobeafmk".to_string(),
+                id: EXTENSION_ID.to_string(),
                 name: Some("chrome-use".to_string()),
-                version: Some("0.5.20".to_string()),
-                path: None,
+                version: Some("0.5.28".to_string()),
+                path: Some(
+                    "/Users/x/Library/Application Support/Someone Dock/chrome-extension"
+                        .to_string(),
+                ),
                 profile_file: "Secure Preferences".to_string(),
                 idle_version: None,
                 idle_path: None,
                 active_permissions: Vec::new(),
                 disable_reasons: Vec::new(),
                 active_bit: Some(true),
-                from_webstore: Some(true),
+                from_webstore: Some(false),
             }),
         }
     }
@@ -3820,324 +2847,146 @@ mod tests {
     }
 
     #[test]
-    fn profile_id_is_archemind_branded_and_distinct_from_the_stale_ones() {
-        // This fork is archemind.org's; earlier ids live ONLY in
-        // OLD_PROFILE_IDS so cleanup keeps recognizing them.
-        assert!(PROFILE_ID.starts_with("org.archemind."));
-        assert!(!PROFILE_ID.contains("pwtk") && !PROFILE_ID.contains("leeguoo"));
-        assert!(OLD_PROFILE_IDS.contains(&"com.leeguoo.chrome-use.connect"));
-        for old in OLD_PROFILE_IDS {
-            assert_ne!(PROFILE_ID, *old);
-            // substring collisions would corrupt `profiles list` detection
-            assert!(!old.contains(PROFILE_ID) && !PROFILE_ID.contains(old));
-        }
-        // Fresh UUIDs: reusing the pwtk-era ones made macOS treat the fixed
-        // payload as the already-approved (broken) one.
-        assert!(!force_install_mobileconfig().contains("A1B2C3D4"));
-    }
-
-    #[test]
-    fn mobileconfig_forcelist_uses_the_store_id_and_store_update_url() {
-        let cfg = force_install_mobileconfig();
-        // Chrome 149 blocks off-store force-installs on unmanaged machines; the
-        // ONLY working silent path is Web Store id + Web Store update URL. The
-        // stale shipped profile broke exactly this way (dev id + self-hosted
-        // updates.xml).
-        assert!(cfg.contains(&format!("{STORE_EXTENSION_ID};{UPDATE_URL}")));
-        assert!(
-            !cfg.contains(EXTENSION_ID),
-            "dev id must not be force-installed"
-        );
-        assert!(!cfg.contains("updates.xml"), "no self-hosted update feed");
-        assert!(cfg.contains(PROFILE_ID));
-        assert!(cfg.contains("<key>PayloadOrganization</key><string>ArcheMind</string>"));
-        assert!(!cfg.contains("leeguoo"));
-    }
-
-    #[test]
-    fn no_profile_opts_out_of_the_managed_policy_route() {
-        // #187: approving the policy makes Chrome managed, which locks Secure
-        // DNS — `--no-profile` must mean we never write or queue it, whatever
-        // the current policy state is.
-        for policy in [
-            PolicyState::Absent,
-            PolicyState::Stale("x;y".into()),
-            PolicyState::Unknown,
-        ] {
-            assert!(
-                wants_policy_profile(&policy, false, false, false),
-                "{policy:?} with no opt-out should still offer the policy"
-            );
-            assert!(
-                !wants_policy_profile(&policy, false, false, true),
-                "--no-profile"
-            );
-            assert!(
-                !wants_policy_profile(&policy, false, true, false),
-                "--all-profiles picks the Web Store route"
-            );
-        }
-        // Already doing its job — nothing to write.
-        assert!(!wants_policy_profile(
-            &PolicyState::Active,
-            false,
-            false,
-            false
-        ));
-        // Active only through an older profile id: queue the current one.
-        assert!(wants_policy_profile(
-            &PolicyState::Active,
-            true,
-            false,
-            false
-        ));
-        assert!(!wants_policy_profile(
-            &PolicyState::Active,
-            true,
-            false,
-            true
-        ));
-    }
-
-    #[test]
-    fn a_policy_installed_extension_is_never_told_to_accept_permissions() {
-        // #190: a forcelist install has no per-extension update control and no
-        // permission prompt — Chrome grants them itself. The Store wording sends
-        // that user hunting for a button their greyed-out row does not have.
-        let managed = stale_extension_hint("0.5.12", "0.5.17", true);
-        assert!(
-            !managed.contains("accept pending permissions"),
-            "managed hint must not name a prompt that never appears: {managed}"
-        );
-        assert!(managed.contains("Developer mode"), "{managed}");
-        assert!(managed.contains("without asking"), "{managed}");
-
-        // The Store install keeps the actionable wording.
-        let store = stale_extension_hint("0.5.12", "0.5.17", false);
-        assert!(store.contains("accept pending permissions"), "{store}");
-    }
-
-    #[test]
-    fn a_pending_update_only_mentions_permissions_for_store_installs() {
-        let managed = pending_update_hint("0.5.12", "0.5.17", true);
-        assert!(managed.contains("restart Chrome"), "{managed}");
-        assert!(
-            !managed.contains("or accept pending permissions"),
-            "{managed}"
-        );
-
-        let store = pending_update_hint("0.5.12", "0.5.17", false);
-        assert!(store.contains("accept pending permissions"), "{store}");
-    }
-
-    #[test]
-    fn a_live_extension_is_only_outdated_when_a_newer_one_is_published() {
-        // #186: the bundled build runs ahead of the Web Store whenever a
-        // release is waiting on review (0.5.16 bundled while the Store still
-        // served 0.5.12). A Web Store user IS up to date there; calling it
-        // OUTDATED and pointing at Update chases a build that does not exist.
-        // The versions below stay as a fixture — the gap reopens with the next
-        // unpublished build, so this case must keep working.
+    fn native_host_manifest_allows_only_unpacked_extension_id() {
+        let m = native_host_manifest_json(HOST_NAME, "/usr/local/bin/chrome-use");
+        let origins = m["allowed_origins"].as_array().unwrap();
+        assert_eq!(origins.len(), 1);
         assert_eq!(
-            classify_ext_version("0.5.12", "0.5.16", Some("0.5.12")),
-            ExtVersionVerdict::NewestPublished {
-                store: "0.5.12".into()
+            origins[0].as_str().unwrap(),
+            format!("chrome-extension://{EXTENSION_ID}/")
+        );
+        assert!(!m.to_string().contains(UPSTREAM_STORE_EXTENSION_ID));
+    }
+
+    #[test]
+    fn legacy_profile_ids_include_upstream_and_prior_archemind_profiles() {
+        assert!(LEGACY_PROFILE_IDS.contains(&"com.leeguoo.chrome-use.connect"));
+        assert!(LEGACY_PROFILE_IDS.contains(&"org.archemind.chrome-use.connect"));
+    }
+
+    #[test]
+    fn extension_status_from_file_accepts_only_unpacked_id_and_separates_upstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let pref = dir.path().join("Preferences");
+        let body = json!({
+            "extensions": {
+                "settings": {
+                    UPSTREAM_STORE_EXTENSION_ID: {
+                        "from_webstore": true,
+                        "path": "knfcmbamhjmaonkfnjhldjedeobeafmk/0.5.109_0",
+                        "manifest": { "name": "chrome-use", "version": "0.5.109" }
+                    }
+                }
             }
+        });
+        std::fs::write(&pref, body.to_string()).unwrap();
+        assert!(
+            chrome_extension_status_from_file(&pref).is_none(),
+            "upstream Web Store extension must not be accepted as ours"
         );
-        assert_eq!(
-            classify_ext_version("0.5.10", "0.5.16", Some("0.5.12")),
-            ExtVersionVerdict::BehindStore {
-                store: "0.5.12".into()
+        let up = upstream_extension_status_from_file(&pref).unwrap();
+        assert_eq!(up.id, UPSTREAM_STORE_EXTENSION_ID);
+
+        let with_unpacked = json!({
+            "extensions": {
+                "settings": {
+                    EXTENSION_ID: {
+                        "from_webstore": false,
+                        "path": "/Users/test/chrome-extension",
+                        "manifest": { "name": "chrome-use", "version": "0.5.28" }
+                    },
+                    UPSTREAM_STORE_EXTENSION_ID: {
+                        "from_webstore": true,
+                        "path": "knfcmbamhjmaonkfnjhldjedeobeafmk/0.5.109_0",
+                        "manifest": { "name": "chrome-use", "version": "0.5.109" }
+                    }
+                }
             }
-        );
+        });
+        std::fs::write(&pref, with_unpacked.to_string()).unwrap();
+        let ours = chrome_extension_status_from_file(&pref).unwrap();
+        assert_eq!(ours.id, EXTENSION_ID);
+        assert_eq!(ours.version.as_deref(), Some("0.5.28"));
+    }
+
+    #[test]
+    fn classify_ext_version_compares_against_bundled_build() {
         assert_eq!(
-            classify_ext_version("0.5.16", "0.5.16", Some("0.5.12")),
+            classify_ext_version("0.5.28", "0.5.28"),
             ExtVersionVerdict::Current
         );
         assert_eq!(
-            classify_ext_version("0.5.17", "0.5.16", Some("0.5.12")),
+            classify_ext_version("0.5.20", "0.5.28"),
+            ExtVersionVerdict::BehindBundled
+        );
+        assert_eq!(
+            classify_ext_version("0.5.29", "0.5.28"),
             ExtVersionVerdict::AheadOfBundled
         );
-        // Offline: don't invent a verdict either way.
-        assert_eq!(
-            classify_ext_version("0.5.12", "0.5.16", None),
-            ExtVersionVerdict::BehindBundledStoreUnknown
-        );
-
-        // The line the user reads must not say OUTDATED for the published build,
-        // and must say it when a newer build really is out there.
-        let published = ext_version_line("0.5.12", "0.5.16", Some("0.5.12"));
-        assert!(!published.contains("OUTDATED"), "{published}");
-        assert!(published.starts_with('✓'), "{published}");
-        assert!(ext_version_line("0.5.10", "0.5.16", Some("0.5.12")).contains("OUTDATED"));
+        assert!(ext_version_line("0.5.28", "0.5.28").starts_with('✓'));
+        assert!(ext_version_line("0.5.20", "0.5.28").contains("chrome://extensions"));
     }
 
     #[test]
-    fn store_update_response_yields_the_published_version() {
-        let xml = concat!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><gupdate protocol="2.0">"#,
-            r#"<app appid="knfcmbamhjmaonkfnjhldjedeobeafmk" status="ok">"#,
-            r#"<updatecheck codebase="https://x/KNFC_0_5_12_0.crx" status="ok" version="0.5.12"/>"#,
-            r#"</app></gupdate>"#,
-        );
-        assert_eq!(
-            parse_store_update_version(xml).as_deref(),
-            Some("0.5.12"),
-            "must read the updatecheck version, not the codebase filename"
-        );
-        // No update element (unlisted/removed item) → no claim.
-        assert_eq!(parse_store_update_version("<gupdate></gupdate>"), None);
-        assert_eq!(parse_store_update_version(""), None);
-    }
-
-    #[test]
-    fn managed_mode_texts_name_both_costs_and_the_way_out() {
-        // Both issues this text answers must stay answerable from the output
-        // alone: what managed mode costs (#186 no manual update/remove, #187
-        // Secure DNS locked) and the exact command that undoes it.
-        for zh in [false, true] {
-            let notice = managed_mode_notice(zh);
-            let tradeoff = managed_mode_tradeoff(zh);
-            for text in [&notice, &tradeoff] {
-                assert!(text.contains(PROFILE_ID), "removal command must be shown");
-                assert!(text.contains("DNS"), "the DoH lockdown must be named");
-            }
-            assert!(
-                notice.contains("chrome://extensions"),
-                "status must say how to force an update now"
-            );
-            assert!(
-                notice.contains(STORE_URL),
-                "status must say how to keep the extension after un-managing"
-            );
-            assert!(
-                tradeoff.contains("--no-profile"),
-                "the pre-approval text must offer the opt-out"
-            );
-        }
-    }
-
-    #[test]
-    fn store_url_points_at_the_published_store_build_not_the_dev_id() {
-        // Must be the published Store id, not the dev/unpacked id, or
-        // "Add to Chrome" 404s — that exact mix-up shipped a wrong link to a user.
-        assert!(STORE_URL.contains(STORE_EXTENSION_ID));
-        assert!(
-            !STORE_URL.contains(EXTENSION_ID),
-            "STORE_URL must not use the dev id"
-        );
-        assert!(STORE_URL.starts_with("https://chromewebstore.google.com/"));
-        // The install-URL alias stays in sync.
-        assert_eq!(STORE_INSTALL_URL, STORE_URL);
-    }
-
-    #[test]
-    fn not_installed_message_guides_to_store_never_restarts_chrome() {
+    fn not_installed_message_guides_to_unpacked_load_never_webstore_or_restart() {
         let m = extension_not_installed_message();
-        assert!(m.contains(STORE_INSTALL_URL));
-        // The whole point of this rework: no "quit/restart Chrome with a debug port".
+        assert!(m.contains("chrome://extensions"));
+        assert!(m.contains("Load unpacked"));
+        assert!(m.contains(EXTENSION_ID));
+        assert!(!m.contains("chromewebstore.google.com"));
+        assert!(!m.contains(UPSTREAM_STORE_EXTENSION_ID));
         assert!(!m.contains("--remote-debugging-port"));
         assert!(!m.to_lowercase().contains("quit chrome"));
     }
 
     #[test]
-    fn parses_active_and_pending_store_extension_versions() {
+    fn parses_unpacked_extension_manifest_and_permissions() {
         let settings = json!({
-            "from_webstore": true,
-            "active_bit": false,
-            "path": "knfcmbamhjmaonkfnjhldjedeobeafmk/0.4.12_1",
-            "manifest": { "name": "chrome-use", "version": "0.4.12" },
-            "active_permissions": { "api": ["debugger", "nativeMessaging"] },
-            "idle_install_info": {
-                "path": "knfcmbamhjmaonkfnjhldjedeobeafmk/0.5.1_0",
-                "manifest": { "name": "chrome-use", "version": "0.5.1" }
-            }
+            "from_webstore": false,
+            "active_bit": true,
+            "path": "/Users/test/Library/Application Support/Someone Dock/chrome-extension",
+            "manifest": { "name": "chrome-use", "version": "0.5.28" },
+            "active_permissions": { "api": ["debugger", "nativeMessaging"] }
         });
 
         let status = parse_chrome_extension_status(
-            STORE_EXTENSION_ID,
+            EXTENSION_ID,
             &settings,
             Path::new("/tmp/Secure Preferences"),
         );
 
-        assert_eq!(status.id, STORE_EXTENSION_ID);
+        assert_eq!(status.id, EXTENSION_ID);
         assert_eq!(status.name.as_deref(), Some("chrome-use"));
-        assert_eq!(status.version.as_deref(), Some("0.4.12"));
-        assert_eq!(status.idle_version.as_deref(), Some("0.5.1"));
-        assert_eq!(
-            status.idle_path.as_deref(),
-            Some("knfcmbamhjmaonkfnjhldjedeobeafmk/0.5.1_0")
-        );
+        assert_eq!(status.version.as_deref(), Some("0.5.28"));
         assert_eq!(
             status.active_permissions,
             vec!["debugger", "nativeMessaging"]
         );
-        assert_eq!(status.from_webstore, Some(true));
+        assert_eq!(status.from_webstore, Some(false));
     }
 
     #[test]
     fn parses_numeric_disable_reasons_for_permission_prompts() {
         let settings = json!({
-            "path": "knfcmbamhjmaonkfnjhldjedeobeafmk/0.5.1_0",
-            "manifest": { "name": "chrome-use", "version": "0.5.1" },
+            "path": "/Users/test/chrome-extension",
+            "manifest": { "name": "chrome-use", "version": "0.5.28" },
             "disable_reasons": [4, "permissions_increase"]
         });
 
         let status = parse_chrome_extension_status(
-            STORE_EXTENSION_ID,
+            EXTENSION_ID,
             &settings,
             Path::new("/tmp/Secure Preferences"),
         );
 
-        assert_eq!(status.version.as_deref(), Some("0.5.1"));
+        assert_eq!(status.version.as_deref(), Some("0.5.28"));
         assert_eq!(status.disable_reasons, vec!["4", "permissions_increase"]);
     }
 
-    /// Only "a newer build exists in the store" is actionable. Being behind the
-    /// bundled build while sitting on the newest published one is the normal
-    /// state for Web Store users, and nagging about it sends people to an
-    /// Update button that does nothing (#186).
     #[test]
-    fn the_outdated_note_only_fires_when_something_installable_is_newer() {
-        assert!(matches!(
-            classify_ext_version("0.5.20", "0.5.22", Some("0.5.21")),
-            ExtVersionVerdict::BehindStore { .. }
-        ));
-        assert!(!matches!(
-            classify_ext_version("0.5.21", "0.5.22", Some("0.5.21")),
-            ExtVersionVerdict::BehindStore { .. }
-        ));
-        // Store unreachable: we do not know that anything is installable, so
-        // there is nothing honest to say.
-        assert!(!matches!(
-            classify_ext_version("0.5.20", "0.5.22", None),
-            ExtVersionVerdict::BehindStore { .. }
-        ));
-    }
-
-    /// A policy install has no update control on the extension's own row, so
-    /// the two audiences need different instructions. Sending a managed user
-    /// to a button that is not there is what got reported as "chrome-use
-    /// 管理之后就没法手动升级了".
-    #[test]
-    fn the_update_instruction_names_a_control_that_exists() {
-        let managed = "this profile has the extension installed by policy";
-        let plain = "chrome://extensions → Developer mode → Update";
+    fn update_instruction_guides_unpacked_reload() {
         let text = update_instruction();
-        // Whichever branch this machine is on, the text must name a real path
-        // and never claim the row-level control on a policy install.
-        assert!(
-            text.contains("chrome://extensions") || text.contains("restart Chrome"),
-            "{text}"
-        );
-        if text.starts_with(managed) {
-            assert!(
-                text.contains("toolbar"),
-                "must point at the toolbar button: {text}"
-            );
-            assert!(text.contains("restart Chrome"), "{text}");
-        } else {
-            assert!(text.starts_with(plain), "{text}");
-        }
+        assert!(text.contains("chrome://extensions"));
+        assert!(text.contains("Developer mode"));
     }
 }

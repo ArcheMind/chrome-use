@@ -1944,10 +1944,10 @@ fn main() {
                     clean = vec!["connect".to_string(), url];
                 }
                 None if !crate::connect::host_installed() => {
-                    // Host not set up → register it + open the Store page (one
-                    // click). Never the dev-mode "Load unpacked" lecture.
+                    // Host not set up → register it and open chrome://extensions
+                    // for developer-mode Load unpacked.
                     crate::connect::ensure_host_installed();
-                    crate::connect::open_url(crate::connect::STORE_URL);
+                    crate::connect::open_chrome_extensions();
                     eprintln!("{}", crate::connect::extension_not_installed_message());
                     exit(1);
                 }
@@ -2021,7 +2021,7 @@ fn main() {
                     }
                     None if !crate::connect::host_installed() => {
                         crate::connect::ensure_host_installed();
-                        crate::connect::open_url(crate::connect::STORE_URL);
+                        crate::connect::open_chrome_extensions();
                         eprintln!("{}", crate::connect::extension_not_installed_message());
                         exit(1);
                     }
