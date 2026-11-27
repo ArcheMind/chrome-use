@@ -3,11 +3,11 @@
 [English](README.md) · **简体中文**
 
 <p align="center">
-  <a href="https://github.com/leeguooooo/chrome-use/releases"><img alt="Release" src="https://img.shields.io/github/v/release/leeguooooo/chrome-use?sort=semver&color=2f81f7"></a>
-  <a href="https://github.com/leeguooooo/chrome-use/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/leeguooooo/chrome-use?color=f0b429"></a>
+  <a href="https://github.com/ArcheMind/chrome-use/releases"><img alt="Release" src="https://img.shields.io/github/v/release/ArcheMind/chrome-use?sort=semver&color=2f81f7"></a>
+  <a href="https://github.com/ArcheMind/chrome-use/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ArcheMind/chrome-use?color=f0b429"></a>
   <a href="https://bot-detector.rebrowser.net/"><img alt="CreepJS 0% bot" src="https://img.shields.io/badge/CreepJS-0%25%20bot-2ea043"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/macOS%20·%20Linux%20·%20Windows-informational">
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/leeguooooo/chrome-use?color=8957e5"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/ArcheMind/chrome-use?color=8957e5"></a>
 </p>
 
 <p align="center"><i>⭐ 如果它帮你省掉了一次重新登录，点个 star 能让更多开发者找到它。</i></p>
@@ -64,30 +64,30 @@ chrome-use 让**任意** agent（Claude Code、Cursor、Codex、你自己的脚�
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh
 ```
 
 **Windows**（PowerShell）
 
 ```powershell
-irm https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.ps1 | iex
 ```
 
-从最新的 [GitHub Release](https://github.com/leeguooooo/chrome-use/releases) 下载对应平台的预编译二进制，安装 `chrome-use`（以及 `abs` 别名）。无需 npm，无需 token。
+从最新的 [GitHub Release](https://github.com/ArcheMind/chrome-use/releases) 下载对应平台的预编译二进制，安装 `chrome-use`（以及 `abs` 别名）。无需 npm，无需 token。
 
 <details>
 <summary>其他安装方式</summary>
 
-- **锁定版本：** `AGENT_BROWSER_VERSION=v0.27.0-fork.12 curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh`
+- **锁定版本：** `AGENT_BROWSER_VERSION=v0.27.0-fork.12 curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh`
 - **自定义路径：** `AGENT_BROWSER_BIN_DIR=$HOME/bin curl -fsSL … | sh`
 - **Windows 锁定版本或安装位置：** 在 `irm … | iex` 前先设置 `$env:AGENT_BROWSER_VERSION = 'v1.5.139'` 或 `$env:AGENT_BROWSER_BIN_DIR = 'D:\tools'`。默认装到 `%LOCALAPPDATA%\Programs\chrome-use` 并加入用户 PATH，原有条目原样保留（不想改 PATH 就设 `$env:AGENT_BROWSER_NO_PATH = 1`）。不需要管理员权限。
-- **Windows 手动安装：** 从 [Releases 页](https://github.com/leeguooooo/chrome-use/releases) 下载 `chrome-use-win32-x64.tar.gz` 和对应的 `.sha256`，确认 `(Get-FileHash chrome-use-win32-x64.tar.gz -Algorithm SHA256).Hash` 与 `.sha256` 文件一致，用 `tar -xzf chrome-use-win32-x64.tar.gz` 解压，再把 `chrome-use.exe` 放进 PATH。运行前一定先对哈希：下载中断的包照样能解压出 `.exe`，它会在启动时报访问违规（退出码 `-1073741819`，即 `0xC0000005`），而不会提示下载不完整。
+- **Windows 手动安装：** 从 [Releases 页](https://github.com/ArcheMind/chrome-use/releases) 下载 `chrome-use-win32-x64.tar.gz` 和对应的 `.sha256`，确认 `(Get-FileHash chrome-use-win32-x64.tar.gz -Algorithm SHA256).Hash` 与 `.sha256` 文件一致，用 `tar -xzf chrome-use-win32-x64.tar.gz` 解压，再把 `chrome-use.exe` 放进 PATH。运行前一定先对哈希：下载中断的包照样能解压出 `.exe`，它会在启动时报访问违规（退出码 `-1073741819`，即 `0xC0000005`），而不会提示下载不完整。
 - **npm（旧渠道）：** `npm install -g chrome-use`。仍在发布，但 GitHub Releases 现在是主渠道。
 </details>
 
 ### 用 Nix 安装
 
-免安装直接运行一次：`nix run github:leeguooooo/chrome-use -- --help`。
+免安装直接运行一次：`nix run github:ArcheMind/chrome-use -- --help`。
 flake 同时提供 home-manager 模块和 NixOS 模块（`programs.chrome-use.enable = true`）；NixOS 上原生消息 host 是按用户注册的，切换后运行一次 `chrome-use extension connect`。
 开发环境：`nix develop`（rust 工具链 + node 24 + pnpm + chromium + vhs）。
 完整片段见[安装指南](https://chrome-use.leeguoo.com/install.html)。
@@ -113,7 +113,7 @@ chrome-use skill install --project
 **更多 runner：** 内置目录映射之外的 runner 仍可通过 [skills.sh](https://skills.sh) 安装；这条可选路径需要 Node 及其自身依赖：
 
 ```bash
-npx skills add leeguooooo/chrome-use -g
+npx skills add ArcheMind/chrome-use -g
 ```
 
 > 上面的一行安装命令已安装内置技能，可用 `AGENT_BROWSER_NO_SKILL=1` 跳过。PowerShell 安装脚本也能从固定的旧版 CLI 提取技能，绕过旧版的 npx 安装逻辑。安装错误会中止完成提示；脚本完成不代表 Chrome 扩展已经连通。
@@ -321,12 +321,12 @@ CreepJS 上的 `0% stealth` 是关键数字：因为连接路径**什么都不�
 
 `AGENTS.md` 是这个仓库的约定：文档放在哪、怎么构建和测试，以及两条用教训换来的
 规矩：绝不发出假成功、怎么诚实地做性能测量。进行中的工作在
-[issues](https://github.com/leeguooooo/chrome-use/issues) 里追踪。
+[issues](https://github.com/ArcheMind/chrome-use/issues) 里追踪。
 
 感谢每一位为 chrome-use 做出贡献的人！
 
-<a href="https://github.com/leeguooooo/chrome-use/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=leeguooooo/chrome-use" alt="Contributors" />
+<a href="https://github.com/ArcheMind/chrome-use/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=ArcheMind/chrome-use" alt="Contributors" />
 </a>
 
 ## License

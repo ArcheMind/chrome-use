@@ -37,7 +37,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Drive your real, logged-in Chrome from any AI agent";
-    homepage = "https://github.com/leeguooooo/chrome-use";
+    homepage = "https://github.com/ArcheMind/chrome-use";
     license = lib.licenses.asl20;
     mainProgram = "chrome-use";
   };

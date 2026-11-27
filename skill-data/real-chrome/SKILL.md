@@ -86,7 +86,7 @@ attempt re-pops it). One of two things is true:
    shipped for many releases — if you still hit it, your `chrome-use` is old.
    Upgrade and retry:
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh
    ```
    If `which -a chrome-use` shows more than one install, an old **npm/pnpm**
    copy (the npm registry lags behind — GitHub Releases are the source of truth)

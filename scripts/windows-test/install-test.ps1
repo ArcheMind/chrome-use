@@ -17,7 +17,7 @@
 # code page, so a UTF-8 character can be misread on a non-English system.
 
 param(
-  [string]$Installer = 'https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.ps1',
+  [string]$Installer = 'https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.ps1',
   [string]$ExpectVersion,
   [switch]$Keep
 )
@@ -32,7 +32,7 @@ Add-Type -Name Power -Namespace CuInstallTest -MemberDefinition @'
 '@
 [CuInstallTest.Power]::SetThreadExecutionState([uint32]2147483649) | Out-Null
 
-$repo = 'leeguooooo/chrome-use'
+$repo = 'ArcheMind/chrome-use'
 $binDir = Join-Path $env:LOCALAPPDATA 'Programs\chrome-use'
 $exe = Join-Path $binDir 'chrome-use.exe'
 $results = New-Object System.Collections.Generic.List[object]

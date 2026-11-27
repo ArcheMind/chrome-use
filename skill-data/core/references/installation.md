@@ -18,7 +18,7 @@ and `~/.trae-cn`, each under `skills/chrome-use/SKILL.md`.
 `--project` writes into the current project's `.agents/skills` and
 `.claude/skills`, plus existing `.pi`, `.windsurf`, `.codebuddy` and `.trae`
 configuration directories under that project. It does not update global skills.
-Other runners can still use `npx skills add leeguooooo/chrome-use -g`.
+Other runners can still use `npx skills add ArcheMind/chrome-use -g`.
 
 Restart the runner or reload its skills after installation. An installed file
 proves disk installation, not that an already-running agent has reloaded it.

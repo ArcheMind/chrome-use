@@ -33,13 +33,13 @@ and tool preferences.
 If `chrome-use` is missing, install the GitHub Release binary, then load core:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.ps1 | iex
 ```
 
 The CLI bundles its workflow documentation. Upgrading the binary updates that

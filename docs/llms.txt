@@ -20,11 +20,11 @@ chrome-use lets any AI agent (Claude Code, Cursor, Codex, or your own scripts) d
 - 7 permissions, no `<all_urls>`.
 
 ## Install
-- `curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh`
-- Agent skills: `npx skills add leeguooooo/chrome-use -g`
+- `curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh`
+- Agent skills: `npx skills add ArcheMind/chrome-use -g`
 
 ## Links
 - Site: https://chrome-use.leeguoo.com/
-- Repo: https://github.com/leeguooooo/chrome-use
+- Repo: https://github.com/ArcheMind/chrome-use
 - Author: 郭立 (Guo Li / Leo / leeguoo) — https://leeguoo.com
 - Family: chrome-use, iphone-use, cookie-use, profile-use, bitwarden-use, chatgpt-imagegen, wechat-use.

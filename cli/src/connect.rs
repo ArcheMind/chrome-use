@@ -16,18 +16,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Native-messaging host name; must match `HOST_NAME` in the extension and the
-/// manifest filename. `com.agent_browser.connect` is the original name, used by
-/// every shipped extension up to ab-connect 0.4.2.
+/// manifest filename. Every shipped extension, the Web Store build included,
+/// connects to this name, so renaming it breaks the relay for them.
 pub const HOST_NAME: &str = "com.agent_browser.connect";
 
-/// Alternate host name for the chrome-use rebrand era (ab-connect 0.5.0+). We
-/// install AND recognize both names so the relay works regardless of which
-/// extension version a user has — old (0.4.2) or new — with no forced
-/// re-install. See [`install_native_host`] / [`host_installed`].
-pub const HOST_NAME_ALT: &str = "com.leeguoo.chrome_use";
-
 /// Every native-messaging host name this CLI installs and accepts.
-pub const HOST_NAMES: &[&str] = &[HOST_NAME, HOST_NAME_ALT];
+pub const HOST_NAMES: &[&str] = &[HOST_NAME];
 
 /// Stable id of the `ab-connect` extension, pinned by the `key` in its
 /// manifest.json (and the signing key of the published `.crx`). Chrome only lets
@@ -1075,8 +1069,7 @@ fn install_native_host_unix(
         let _ = std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755));
     }
 
-    // Write a manifest under EVERY accepted host name (both point to the same
-    // launcher + allowed extensions), so any extension version's
+    // Write a manifest under every accepted host name, so the extension's
     // `connectNative(<its host name>)` finds a matching host json.
     let mut written = Vec::new();
     for dir in native_messaging_dirs() {

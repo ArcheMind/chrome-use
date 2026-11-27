@@ -3,8 +3,7 @@
   "name": "chrome-use",
   "description": "Browser automation for AI agents",
   "owner": {
-    "name": "leeguooooo",
-    "email": "guoli@zhihu.com"
+    "name": "ArcheMind"
   },
   "plugins": [
     {

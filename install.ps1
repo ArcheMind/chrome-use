@@ -1,7 +1,7 @@
 # chrome-use installer for Windows - downloads the prebuilt binary from the
 # GitHub Release (no npm, no admin, no auth for you or your users).
 #
-#   irm https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.ps1 | iex
 #
 # Env overrides (set before running, e.g. $env:AGENT_BROWSER_VERSION = 'v1.5.138'):
 #   AGENT_BROWSER_VERSION   pin a specific release tag
@@ -22,7 +22,7 @@ function Install-ChromeUse {
   [Net.ServicePointManager]::SecurityProtocol =
     [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-  $repo = 'leeguooooo/chrome-use'
+  $repo = 'ArcheMind/chrome-use'
   $exeName = 'chrome-use.exe'
 
   function Say($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
