@@ -140,13 +140,13 @@ assets and visual evidence; they are not a default extra check after a click.
 If the binary is missing, install from GitHub Releases:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.ps1 | iex
 ```
 
 Plain `open` connects through the extension relay after one-time extension

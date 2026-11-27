@@ -27,7 +27,7 @@ set -euo pipefail
 
 TAG="${1:-}"
 [ -n "$TAG" ] || { echo "usage: $0 <tag> (e.g. v1.5.113)" >&2; exit 2; }
-REPO="${REPO:-leeguooooo/chrome-use}"
+REPO="${REPO:-ArcheMind/chrome-use}"
 IDENTITY="${MACOS_SIGN_IDENTITY:-Developer ID Application: LI GUO (6ZPXG4KVVS)}"
 PROFILE="${NOTARY_PROFILE:-chrome-use-notary}"
 DRY_RUN="${DRY_RUN:-}"

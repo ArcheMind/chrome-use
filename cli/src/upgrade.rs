@@ -7,11 +7,11 @@ const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Canonical installer for the stealth fork. `upgrade` just re-runs it, so the
 /// upgrade path and the install path are identical (GitHub Release, no npm).
-const INSTALL_URL: &str = "https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh";
+const INSTALL_URL: &str = "https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh";
 
 /// GitHub API for the latest published release (used by the update check).
 const LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/leeguooooo/chrome-use/releases/latest";
+    "https://api.github.com/repos/ArcheMind/chrome-use/releases/latest";
 
 /// Re-check the latest version at most this often (seconds).
 const UPDATE_CHECK_INTERVAL_SECS: u64 = 86_400; // once a day
@@ -32,8 +32,68 @@ fn write_update_cache(checked_at: u64, latest: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let body = serde_json::json!({ "checked_at": checked_at, "latest": latest }).to_string();
+    let body = serde_json::json!({
+        "checked_at": checked_at,
+        "latest": latest,
+        "source": LATEST_RELEASE_API,
+    })
+    .to_string();
     let _ = std::fs::write(&path, body);
+}
+
+/// `(checked_at, latest)` from the cache. A cache written against another
+/// release feed (the upstream repo, before this fork repointed it) is ignored,
+/// so an upstream version can never trigger a notice or an auto-upgrade.
+fn read_update_cache() -> (u64, String) {
+    std::fs::read_to_string(update_cache_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .filter(|j| j.get("source").and_then(|v| v.as_str()) == Some(LATEST_RELEASE_API))
+        .map(|j| {
+            (
+                j.get("checked_at").and_then(|v| v.as_u64()).unwrap_or(0),
+                j.get("latest")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .unwrap_or((0, String::new()))
+}
+
+/// Latest release tag (without the leading `v`) published on this fork's
+/// release feed, or None when there is none or it can't be reached.
+fn latest_release_tag() -> Option<String> {
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--max-time",
+            "8",
+            "-H",
+            "User-Agent: chrome-use-update-check",
+            LATEST_RELEASE_API,
+        ])
+        .output();
+    if std::env::var("AGENT_BROWSER_DEBUG").is_ok() {
+        match &out {
+            Ok(o) => eprintln!(
+                "[upgrade] curl {LATEST_RELEASE_API} -> {}\nstdout: {}\nstderr: {}",
+                o.status,
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+            Err(e) => eprintln!("[upgrade] curl {LATEST_RELEASE_API} failed: {e}"),
+        }
+    }
+    out.ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        .and_then(|j| {
+            j.get("tag_name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim_start_matches('v').to_string())
+        })
+        .filter(|s| !s.is_empty())
 }
 
 /// Parse a dotted version (`1.2.1`, `v1.2.1`, `1.2.1-fork.3`) into a comparable
@@ -62,42 +122,16 @@ pub fn version_is_newer(latest: &str, current: &str) -> bool {
 /// `doctor` uses it to show "a newer chrome-use is available" without a network
 /// call (the `__update-check` worker refreshes the cache out of band).
 pub fn cached_latest_version() -> Option<String> {
-    std::fs::read_to_string(update_cache_path())
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|j| {
-            j.get("latest")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-        })
-        .filter(|s| !s.is_empty())
+    Some(read_update_cache().1).filter(|s| !s.is_empty())
 }
 
 /// Hidden `__update-check` subcommand: fetch the latest release tag and cache it.
 /// Spawned detached by [`maybe_notify_update`] so the network call never blocks a
 /// real command. Uses `curl` (no extra deps, matches `upgrade`).
 pub fn run_update_check() {
-    let latest = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--max-time",
-            "8",
-            "-H",
-            "User-Agent: chrome-use-update-check",
-            LATEST_RELEASE_API,
-        ])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
-        .and_then(|j| {
-            j.get("tag_name")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim_start_matches('v').to_string())
-        });
-    if let Some(latest) = latest {
-        write_update_cache(now_secs(), &latest);
-    }
+    // No release (the feed 404s) clears the cached version rather than keeping
+    // a stale one alive.
+    write_update_cache(now_secs(), &latest_release_tag().unwrap_or_default());
 }
 
 /// Should the "update available" line actually be printed?
@@ -161,19 +195,7 @@ pub fn maybe_notify_update() {
         return;
     }
 
-    let (checked_at, latest) = std::fs::read_to_string(update_cache_path())
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .map(|j| {
-            (
-                j.get("checked_at").and_then(|v| v.as_u64()).unwrap_or(0),
-                j.get("latest")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-            )
-        })
-        .unwrap_or((0, String::new()));
+    let (checked_at, latest) = read_update_cache();
 
     if is_newer(&latest, CURRENT_VERSION) {
         // Opt-in auto-update (`CHROME_USE_AUTO_UPGRADE=1`): like the Web Store
@@ -291,6 +313,11 @@ fn binary_dir_writable() -> bool {
 pub fn run_auto_upgrade() {
     #[cfg(not(windows))]
     {
+        // install.sh resolves its own release; only run it once this fork has
+        // actually published one newer than us.
+        if !latest_release_tag().is_some_and(|l| is_newer(&l, CURRENT_VERSION)) {
+            return;
+        }
         let bin_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.canonicalize().ok())
@@ -333,13 +360,31 @@ pub fn run_upgrade() {
             color::warning_indicator()
         );
         eprintln!("  Download the latest chrome-use-win32-x64.tar.gz from:");
-        eprintln!("    https://github.com/leeguooooo/chrome-use/releases/latest");
+        eprintln!("    https://github.com/ArcheMind/chrome-use/releases/latest");
         eprintln!("  and replace chrome-use.exe on your PATH.");
         exit(1);
     }
 
     #[cfg(not(windows))]
     {
+        match latest_release_tag() {
+            None => {
+                eprintln!(
+                    "{} No release is published at https://github.com/ArcheMind/chrome-use/releases — nothing to upgrade to.",
+                    color::error_indicator()
+                );
+                exit(1);
+            }
+            Some(l) if !is_newer(&l, CURRENT_VERSION) => {
+                println!(
+                    "{} Already on the latest release (v{CURRENT_VERSION}).",
+                    color::success_indicator()
+                );
+                return;
+            }
+            Some(_) => {}
+        }
+
         // Install into the SAME directory as the running binary (in-place
         // upgrade), so we don't create a second copy elsewhere on PATH.
         let bin_dir = std::env::current_exe()

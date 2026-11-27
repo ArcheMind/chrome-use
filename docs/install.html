@@ -52,7 +52,7 @@
       <!-- ============ 1. INSTALL CLI ============ -->
       <h2>一行装好 CLI</h2>
       <p>
-        从最新的 <a href="https://github.com/leeguooooo/chrome-use/releases">GitHub Release</a>
+        从最新的 <a href="https://github.com/ArcheMind/chrome-use/releases">GitHub Release</a>
         下载对应平台的预编译二进制，装好 <code>chrome-use</code>（以及 <code>abs</code> 短别名）。这是主要分发渠道，不经过 npm，也不需要任何 token。
       </p>
 
@@ -61,7 +61,7 @@
           <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
           <span class="du-code-name">一行装好 · macOS / Linux</span>
         </div>
-<pre><code><span class="du-prompt">$</span> curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh</code></pre>
+<pre><code><span class="du-prompt">$</span> curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh</code></pre>
       </div>
 
       <div class="du-code">
@@ -69,7 +69,7 @@
           <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
           <span class="du-code-name">一行装好 · Windows（PowerShell）</span>
         </div>
-<pre><code><span class="du-prompt">&gt;</span> irm https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.ps1 | iex</code></pre>
+<pre><code><span class="du-prompt">&gt;</span> irm https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.ps1 | iex</code></pre>
       </div>
 
       <p>
@@ -95,14 +95,14 @@
           <span class="du-code-name">bash</span>
         </div>
 <pre><code><span class="du-cmt"># 固定某个版本</span>
-<span class="du-prompt">$</span> AGENT_BROWSER_VERSION=v1.5.70 curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh
+<span class="du-prompt">$</span> AGENT_BROWSER_VERSION=v1.5.70 curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh
 
 <span class="du-cmt"># 装到自定义目录</span>
-<span class="du-prompt">$</span> AGENT_BROWSER_BIN_DIR=$HOME/bin curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh</code></pre>
+<span class="du-prompt">$</span> AGENT_BROWSER_BIN_DIR=$HOME/bin curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh</code></pre>
       </div>
 
       <ul>
-        <li><strong>Windows：</strong>从 <a href="https://github.com/leeguooooo/chrome-use/releases">Releases 页面</a> 下载 <code>chrome-use-win32-x64.tar.gz</code> 和对应的 <code>.sha256</code>，确认 <code>(Get-FileHash chrome-use-win32-x64.tar.gz -Algorithm SHA256).Hash</code> 与 <code>.sha256</code> 一致，用 <code>tar -xzf</code> 解压，再把 <code>chrome-use.exe</code> 放进 PATH。运行前先对哈希：下载中断的包照样能解压出 <code>.exe</code>，启动时报访问违规（<code>0xC0000005</code>），不会提示下载不完整。连接真实 Chrome 的扩展路径 Windows 同样支持，见下一节。</li>
+        <li><strong>Windows：</strong>从 <a href="https://github.com/ArcheMind/chrome-use/releases">Releases 页面</a> 下载 <code>chrome-use-win32-x64.tar.gz</code> 和对应的 <code>.sha256</code>，确认 <code>(Get-FileHash chrome-use-win32-x64.tar.gz -Algorithm SHA256).Hash</code> 与 <code>.sha256</code> 一致，用 <code>tar -xzf</code> 解压，再把 <code>chrome-use.exe</code> 放进 PATH。运行前先对哈希：下载中断的包照样能解压出 <code>.exe</code>，启动时报访问违规（<code>0xC0000005</code>），不会提示下载不完整。连接真实 Chrome 的扩展路径 Windows 同样支持，见下一节。</li>
         <li><strong>npm（遗留）：</strong><code>npm install -g chrome-use</code> 仍在发布，但 GitHub Releases 是现在的主渠道。</li>
       </ul>
 
@@ -115,10 +115,10 @@
           <span class="du-code-name">nix</span>
         </div>
 <pre><code><span class="du-cmt"># 不安装，直接运行</span>
-<span class="du-prompt">$</span> nix run github:leeguooooo/chrome-use -- --help
+<span class="du-prompt">$</span> nix run github:ArcheMind/chrome-use -- --help
 
 <span class="du-cmt"># flake 输入</span>
-inputs.chrome-use.url = "github:leeguooooo/chrome-use";
+inputs.chrome-use.url = "github:ArcheMind/chrome-use";
 
 <span class="du-cmt"># Home Manager：安装并在激活时注册原生消息 host</span>
 imports = [ inputs.chrome-use.homeManagerModules.default ];
@@ -257,7 +257,7 @@ programs.chrome-use = {
           <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
           <span class="du-code-name">bash</span>
         </div>
-<pre><code><span class="du-prompt">$</span> npx skills add leeguooooo/chrome-use -g</code></pre>
+<pre><code><span class="du-prompt">$</span> npx skills add ArcheMind/chrome-use -g</code></pre>
       </div>
 
       <p>

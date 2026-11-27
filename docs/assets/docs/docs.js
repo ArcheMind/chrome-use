@@ -140,7 +140,7 @@
     { slug: "changelog", zh: "更新", en: "Changelog" },
   ];
 
-  var GH = "https://github.com/leeguooooo/chrome-use";
+  var GH = "https://github.com/ArcheMind/chrome-use";
 
   /* --------------------------------------------------------------- helpers */
   function el(tag, cls, html) {
@@ -185,7 +185,7 @@
     logo.href = hrefFor("overview", lng);
     logo.innerHTML =
       '<span class="du-logo-word">chrome<span class="accent">-use</span></span>' +
-      '<span class="du-repo-tag">leeguooooo/chrome-use</span>';
+      '<span class="du-repo-tag">ArcheMind/chrome-use</span>';
     host.appendChild(logo);
 
     // center doc tabs
@@ -564,7 +564,7 @@
       if (title) a.title = title;
       social.appendChild(a);
     }
-    link(GH, "GitHub", "leeguooooo/chrome-use");
+    link(GH, "GitHub", "ArcheMind/chrome-use");
     link("https://github.com/leeguooooo", "@leeguooooo", lng === "en" ? "Author on GitHub" : "作者 GitHub 主页");
     link("https://blog.leeguoo.com", lng === "en" ? "Blog" : "博客");
     link("https://x.com/leeguooooo", "X", lng === "en" ? "Author on X" : "作者 X");

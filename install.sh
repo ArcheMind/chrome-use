@@ -2,14 +2,14 @@
 # chrome-use installer — downloads the prebuilt binary from the
 # GitHub Release (no npm, no auth for you or your users).
 #
-#   curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh
 #
 # Env overrides:
 #   AGENT_BROWSER_VERSION=v0.27.0-fork.11   pin a specific release tag
 #   AGENT_BROWSER_BIN_DIR=/usr/local/bin    install location (auto-detected otherwise)
 set -eu
 
-REPO="leeguooooo/chrome-use"
+REPO="ArcheMind/chrome-use"
 BIN_NAME="chrome-use"
 
 err() { printf '\033[31merror:\033[0m %s\n' "$1" >&2; exit 1; }

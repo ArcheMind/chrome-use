@@ -45,12 +45,12 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leeguooooo/chrome-use.git"
+    "url": "git+https://github.com/ArcheMind/chrome-use.git"
   },
   "bugs": {
-    "url": "https://github.com/leeguooooo/chrome-use/issues"
+    "url": "https://github.com/ArcheMind/chrome-use/issues"
   },
-  "homepage": "https://github.com/leeguooooo/chrome-use",
+  "homepage": "https://github.com/ArcheMind/chrome-use",
   "devDependencies": {
     "husky": "^9.0.11"
   }

@@ -3,11 +3,11 @@
 **English** · [简体中文](README.zh.md)
 
 <p align="center">
-  <a href="https://github.com/leeguooooo/chrome-use/releases"><img alt="Release" src="https://img.shields.io/github/v/release/leeguooooo/chrome-use?sort=semver&color=2f81f7"></a>
-  <a href="https://github.com/leeguooooo/chrome-use/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/leeguooooo/chrome-use?color=f0b429"></a>
+  <a href="https://github.com/ArcheMind/chrome-use/releases"><img alt="Release" src="https://img.shields.io/github/v/release/ArcheMind/chrome-use?sort=semver&color=2f81f7"></a>
+  <a href="https://github.com/ArcheMind/chrome-use/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ArcheMind/chrome-use?color=f0b429"></a>
   <a href="https://bot-detector.rebrowser.net/"><img alt="CreepJS 0% bot" src="https://img.shields.io/badge/CreepJS-0%25%20bot-2ea043"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/macOS%20·%20Linux%20·%20Windows-informational">
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/leeguooooo/chrome-use?color=8957e5"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/ArcheMind/chrome-use?color=8957e5"></a>
 </p>
 
 <p align="center"><i>⭐ If it saves you a re-login, a star helps other devs find it.</i></p>
@@ -74,30 +74,30 @@ covered in the [sessions guide](https://chrome-use.leeguoo.com/en/sessions.html)
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh
 ```
 
 **Windows** (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.ps1 | iex
 ```
 
-Downloads the prebuilt binary for your platform from the latest [GitHub Release](https://github.com/leeguooooo/chrome-use/releases) and installs `chrome-use` (+ the `abs` alias). No npm, no tokens.
+Downloads the prebuilt binary for your platform from the latest [GitHub Release](https://github.com/ArcheMind/chrome-use/releases) and installs `chrome-use` (+ the `abs` alias). No npm, no tokens.
 
 <details>
 <summary>Other ways to install</summary>
 
-- **Pin a version:** `AGENT_BROWSER_VERSION=v0.27.0-fork.12 curl -fsSL https://raw.githubusercontent.com/leeguooooo/chrome-use/main/install.sh | sh`
+- **Pin a version:** `AGENT_BROWSER_VERSION=v0.27.0-fork.12 curl -fsSL https://raw.githubusercontent.com/ArcheMind/chrome-use/main/install.sh | sh`
 - **Custom location:** `AGENT_BROWSER_BIN_DIR=$HOME/bin curl -fsSL … | sh`
 - **Windows, pin a version or location:** `$env:AGENT_BROWSER_VERSION = 'v1.5.139'` or `$env:AGENT_BROWSER_BIN_DIR = 'D:\tools'` before the `irm … | iex` line. It installs to `%LOCALAPPDATA%\Programs\chrome-use` by default and adds that to your user PATH, keeping the existing entries exactly as they were (opt out with `$env:AGENT_BROWSER_NO_PATH = 1`). No admin rights needed.
-- **Windows, by hand:** download `chrome-use-win32-x64.tar.gz` and its `.sha256` from the [Releases page](https://github.com/leeguooooo/chrome-use/releases), check that `(Get-FileHash chrome-use-win32-x64.tar.gz -Algorithm SHA256).Hash` matches the `.sha256` file, extract with `tar -xzf chrome-use-win32-x64.tar.gz`, and put `chrome-use.exe` on your PATH. Check the hash before running it: an interrupted download still extracts into an `.exe`, which then fails at launch with an access violation (exit code `-1073741819`, `0xC0000005`) rather than anything that says the download was incomplete.
+- **Windows, by hand:** download `chrome-use-win32-x64.tar.gz` and its `.sha256` from the [Releases page](https://github.com/ArcheMind/chrome-use/releases), check that `(Get-FileHash chrome-use-win32-x64.tar.gz -Algorithm SHA256).Hash` matches the `.sha256` file, extract with `tar -xzf chrome-use-win32-x64.tar.gz`, and put `chrome-use.exe` on your PATH. Check the hash before running it: an interrupted download still extracts into an `.exe`, which then fails at launch with an access violation (exit code `-1073741819`, `0xC0000005`) rather than anything that says the download was incomplete.
 - **npm (legacy):** `npm install -g chrome-use`. Still published, but GitHub Releases is the primary channel now.
 </details>
 
 ### Install with Nix
 
-Run it once, no install: `nix run github:leeguooooo/chrome-use -- --help`.
+Run it once, no install: `nix run github:ArcheMind/chrome-use -- --help`.
 The flake also ships a home-manager module and a NixOS module (`programs.chrome-use.enable = true`); on NixOS the native-messaging host is registered per-user, so run `chrome-use extension connect` once after switching.
 Dev shell: `nix develop` (rust toolchain + node 24 + pnpm + chromium + vhs).
 Full snippets: [install guide](https://chrome-use.leeguoo.com/en/install.html).
@@ -123,7 +123,7 @@ Global installation covers `~/.agents/skills`, Claude Code, Codex and Cursor, pl
 **Additional runners:** [skills.sh](https://skills.sh) remains available for runners outside the built-in mappings. This alternative requires Node and its own dependencies:
 
 ```bash
-npx skills add leeguooooo/chrome-use -g
+npx skills add ArcheMind/chrome-use -g
 ```
 
 > The install one-liners already install the bundled skill (opt out with `AGENT_BROWSER_NO_SKILL=1`). PowerShell also extracts it from older pinned CLI releases, bypassing their npx installer. Installation errors stop completion; the final message does not claim that the Chrome extension is connected.
@@ -338,12 +338,12 @@ to teach your agent, JSON on stdout.
 `AGENTS.md` carries the conventions for this codebase: where docs live, how to
 build and test, and two hard-won rules about never shipping a silent success and
 about measuring performance honestly. Open work is tracked in
-[issues](https://github.com/leeguooooo/chrome-use/issues).
+[issues](https://github.com/ArcheMind/chrome-use/issues).
 
 Thanks to everyone who has contributed to chrome-use!
 
-<a href="https://github.com/leeguooooo/chrome-use/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=leeguooooo/chrome-use" alt="Contributors" />
+<a href="https://github.com/ArcheMind/chrome-use/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=ArcheMind/chrome-use" alt="Contributors" />
 </a>
 
 ## License

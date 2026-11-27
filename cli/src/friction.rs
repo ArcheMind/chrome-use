@@ -205,7 +205,7 @@ pub fn run_friction(args: &[String], json_out: bool) {
     println!("(local only; `chrome-use friction --json` for raw, `--clear` to reset)");
 }
 
-const ISSUES_NEW_URL: &str = "https://github.com/leeguooooo/chrome-use/issues/new";
+const ISSUES_NEW_URL: &str = "https://github.com/ArcheMind/chrome-use/issues/new";
 
 /// Build a paste-ready GitHub issue body from the local friction log + build
 /// metadata. De-identified (friction records only carry host, never full URLs).
