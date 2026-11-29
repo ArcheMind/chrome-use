@@ -39,16 +39,19 @@ Adapters execute as the logged-in user; use only operations within the task.
 ```bash
 chrome-use open https://example.com
 chrome-use snapshot -i
-chrome-use click @e3 --observe
+chrome-use batch --bail "fill @e2 \"alice\"" "click @e3 --observe"   # batch deterministic steps
 chrome-use snapshot -i --diff       # only if the observation leaves a question
 ```
 
 1. Use existing page evidence when it answers the next question. For new
    targets, get a fresh scoped snapshot. Do not request DOM and screenshots
    together by default; choose text/refs for controls and images for visuals.
-2. Pair actions with `--observe`. Read the action result and `observed.status`.
-   It returns bounded changes and request context, or a new tree after a
-   document replacement. A separate snapshot after every click is unnecessary.
+2. Batch deterministic multi-step interactions using `chrome-use batch --bail`
+   (or `&&` chaining) to minimize round-trips, and pair the final action with
+   `--observe` (or an explicit `wait`/`expect`/`snapshot`) to verify state.
+   Read the action result and `observed.status`. It returns bounded changes
+   and request context, or a new tree after a document replacement. A separate
+   snapshot after every click is unnecessary.
 3. An unavailable observation or `action_outcome_unknown` does not prove the
    action failed. Inspect current state before acting again. Never blindly
    replay a send, submit, purchase, or other action that may have happened.
