@@ -836,25 +836,100 @@ fn run_session_lifecycle(args: &[String], session: &str, json_mode: bool) {
         // they respawn clean on next use. The `__nm-host` relay is not a tracked
         // session daemon, so the extension/live-Chrome connection survives.
         Some("prune") => {
-            let sessions: Vec<String> = walk_daemons()
-                .sessions
-                .into_iter()
-                .map(|s| s.name)
-                .collect();
-            for s in &sessions {
-                connection::kill_stale_daemon(s);
+            // `--idle [minutes]` (default 30m) only reclaims idle, non-handed-off
+            // session daemons and also tidies orphaned `.lifecycle.lock` files.
+            // Without `--idle`, keeps the historical behaviour of stopping all
+            // session daemons immediately.
+            let idle_arg = args.iter().skip(2).position(|a| a == "--idle" || a.starts_with("--idle="));
+            let idle_secs: Option<u64> = idle_arg.map(|idx| {
+                let raw = args[2 + idx].as_str();
+                let mins = if let Some(val) = raw.strip_prefix("--idle=") {
+                    val.parse::<u64>().unwrap_or(30)
+                } else {
+                    args.get(2 + idx + 1)
+                        .and_then(|next| next.parse::<u64>().ok())
+                        .unwrap_or(30)
+                };
+                mins.saturating_mul(60)
+            });
+
+            let inventory = walk_daemons();
+            let active_names: std::collections::HashSet<String> =
+                inventory.sessions.iter().map(|s| s.name.clone()).collect();
+            let mut pruned: Vec<String> = Vec::new();
+            let mut skipped_active: Vec<String> = Vec::new();
+            let mut skipped_handed_off: Vec<String> = Vec::new();
+
+            for s in &inventory.sessions {
+                if let Some(min_idle) = idle_secs {
+                    if ownership::owner_of(&s.name) == ownership::Owner::User {
+                        skipped_handed_off.push(s.name.clone());
+                        continue;
+                    }
+                    let idle = connection::session_idle_seconds(&s.name).unwrap_or(0);
+                    if idle < min_idle {
+                        skipped_active.push(s.name.clone());
+                        continue;
+                    }
+                }
+                connection::kill_stale_daemon(&s.name);
+                if idle_secs.is_some() && connection::has_created_targets(&s.name) {
+                    let target_name = s.name.clone();
+                    let _ = tokio::runtime::Runtime::new().map(|rt| {
+                        let _ = rt.block_on(async {
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                native::browser::close_persisted_session_tabs(&target_name),
+                            )
+                            .await;
+                        });
+                    });
+                }
+                pruned.push(s.name.clone());
             }
-            if json_mode {
-                print_json_value(json!({ "success": true, "data": { "pruned": sessions } }));
-            } else if sessions.is_empty() {
-                println!("No session daemons to prune");
+
+            let cleaned_state_files = if let Some(min_idle) = idle_secs {
+                let remaining_active: std::collections::HashSet<String> = active_names
+                    .into_iter()
+                    .filter(|n| !pruned.contains(n))
+                    .collect();
+                connection::cleanup_orphan_state_files(&remaining_active, min_idle)
             } else {
-                println!(
-                    "{} pruned {} session daemon(s): {}",
-                    color::success_indicator(),
-                    sessions.len(),
-                    sessions.join(", ")
-                );
+                0
+            };
+
+            if json_mode {
+                print_json_value(json!({
+                    "success": true,
+                    "data": {
+                        "pruned": pruned,
+                        "skippedActive": skipped_active,
+                        "skippedHandedOff": skipped_handed_off,
+                        "cleanedStateFiles": cleaned_state_files,
+                    }
+                }));
+            } else if pruned.is_empty() && cleaned_state_files == 0 {
+                if idle_secs.is_some() {
+                    println!("No idle session daemons to prune");
+                } else {
+                    println!("No session daemons to prune");
+                }
+            } else {
+                if !pruned.is_empty() {
+                    println!(
+                        "{} pruned {} session daemon(s): {}",
+                        color::success_indicator(),
+                        pruned.len(),
+                        pruned.join(", ")
+                    );
+                }
+                if cleaned_state_files > 0 {
+                    println!(
+                        "{} removed {} stale state file(s)",
+                        color::success_indicator(),
+                        cleaned_state_files
+                    );
+                }
             }
         }
         _ => unreachable!("session lifecycle route only accepts stop or prune"),

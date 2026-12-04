@@ -468,6 +468,135 @@ pub fn read_created_targets(session: &str, endpoint: &str) -> HashSet<String> {
         .collect()
 }
 
+/// Cross-session summary of agent-created tabs persisted in `*.created-targets.json`.
+#[derive(Debug, Default, Clone)]
+pub struct CrossSessionTabSummary {
+    pub total_agent_tabs: usize,
+    pub session_count: usize,
+    /// Map from CDP target_id to owning session name.
+    pub owner_by_target: std::collections::HashMap<String, String>,
+    /// Last-modified time of each session's `.created-targets.json` sidecar.
+    pub session_mtime: std::collections::HashMap<String, std::time::SystemTime>,
+}
+
+/// Scan all `*.created-targets.json` sidecars in the socket directory.
+/// When `endpoint` is `Some`, only registries matching that endpoint hash are counted.
+pub fn scan_all_sessions_created_targets(endpoint: Option<&str>) -> CrossSessionTabSummary {
+    let mut summary = CrossSessionTabSummary::default();
+    let expected_hash = endpoint.map(endpoint_sha256);
+    let Ok(entries) = fs::read_dir(get_socket_dir()) else {
+        return summary;
+    };
+    let mut seen_sessions = HashSet::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(session) = name.strip_suffix(".created-targets.json") else {
+            continue;
+        };
+        if session.is_empty() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let Ok(reg) = serde_json::from_str::<CreatedTargetRegistry>(&raw) else {
+            continue;
+        };
+        if let Some(ref want) = expected_hash {
+            if &reg.endpoint_sha256 != want {
+                continue;
+            }
+        }
+        if reg.target_ids.is_empty() {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        seen_sessions.insert(session.to_string());
+        summary.session_mtime.insert(session.to_string(), mtime);
+        for tid in reg.target_ids {
+            summary.owner_by_target.insert(tid, session.to_string());
+        }
+    }
+    summary.total_agent_tabs = summary.owner_by_target.len();
+    summary.session_count = seen_sessions.len();
+    summary
+}
+
+/// Returns whether a named session currently has a live daemon process.
+pub fn is_session_daemon_alive(session: &str) -> bool {
+    let pid_path = get_pid_path(session);
+    fs::read_to_string(&pid_path)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .is_some_and(is_pid_alive)
+}
+
+/// Remove a single closed `target_id` from another session's persisted
+/// `created-targets.json`. Removes the sidecar file if it becomes empty.
+pub fn prune_closed_target_from_session(session: &str, endpoint: &str, target_id: &str) {
+    let mut targets = read_created_targets(session, endpoint);
+    if targets.remove(target_id) {
+        let _ = write_created_targets(session, endpoint, &targets);
+    }
+}
+
+/// Update the session's `.pid` file mtime to mark recent daemon activity so
+/// `session prune --idle` can distinguish active sessions from idle ones without
+/// creating extra files in the socket directory.
+pub fn touch_session_activity(session: &str) {
+    let pid_path = get_pid_path(session);
+    if let Ok(file) = fs::OpenOptions::new().write(true).open(&pid_path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// Seconds elapsed since the session's `.pid` file was last modified.
+pub fn session_idle_seconds(session: &str) -> Option<u64> {
+    let meta = fs::metadata(get_pid_path(session)).ok()?;
+    let modified = meta.modified().ok()?;
+    std::time::SystemTime::now()
+        .duration_since(modified)
+        .ok()
+        .map(|d| d.as_secs())
+}
+
+/// Remove orphaned `.lifecycle.lock` files belonging to dead sessions with no
+/// persisted `created-targets.json` when older than `min_age_secs`.
+pub fn cleanup_orphan_state_files(active_sessions: &HashSet<String>, min_age_secs: u64) -> usize {
+    let socket_dir = get_socket_dir();
+    let Ok(entries) = fs::read_dir(&socket_dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(session) = name.strip_suffix(".lifecycle.lock") else {
+            continue;
+        };
+        if session.is_empty() || active_sessions.contains(session) {
+            continue;
+        }
+        if has_created_targets(session) {
+            continue;
+        }
+        let age_ok = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|d| d.as_secs() >= min_age_secs);
+        if age_ok && fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Persist deletion rights across daemon restarts. An empty set removes the
 /// sidecar so stale session names do not accumulate empty registry files.
 pub fn write_created_targets(

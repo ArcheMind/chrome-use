@@ -3662,7 +3662,35 @@ async fn handle_navigate(cmd: &Value, state: &mut DaemonState) -> Result<Value, 
     // Adaptive humanize: sample the freshly loaded page for known behavioural
     // anti-bot vendors and escalate this session to Human if any are present.
     detect_and_set_humanize(mgr).await;
-    Ok(with_site_hint(result, url))
+    let mut out = with_site_hint(result, url);
+    attach_agent_tab_warning(mgr, &mut out);
+    Ok(out)
+}
+
+/// Attach a low-noise `agentTabWarning` field when live agent-created tabs
+/// across all sessions meet or exceed `CHROME_USE_TAB_WARN_THRESHOLD` (default
+/// 5; set 0 to disable). Intersected with Chrome's actual open tabs so stale
+/// sidecars from already-closed tabs never trigger false warnings.
+fn attach_agent_tab_warning(mgr: &super::browser::BrowserManager, payload: &mut Value) {
+    let threshold: usize = std::env::var("CHROME_USE_TAB_WARN_THRESHOLD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5);
+    if threshold == 0 {
+        return;
+    }
+    let (live_tabs, live_sessions, _) = mgr.live_cross_session_summary();
+    if live_tabs < threshold {
+        return;
+    }
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "agentTabWarning".to_string(),
+            json!(format!(
+                "{live_tabs} agent tabs open across {live_sessions} session(s) — run `chrome-use tab list --all-sessions` or `chrome-use session prune --idle` to tidy up"
+            )),
+        );
+    }
 }
 
 /// Two URLs that name the same page for routing purposes: same origin, same
@@ -8568,13 +8596,50 @@ async fn handle_tab_list(cmd: &Value, state: &mut DaemonState) -> Result<Value, 
             }
         }
     }
-    let tabs = tabs;
-    // Echo `full` so the formatter prints untruncated URLs (issue #19).
-    if cmd.get("full").and_then(|v| v.as_bool()).unwrap_or(false) {
-        Ok(json!({ "tabs": tabs, "full": true }))
-    } else {
-        Ok(json!({ "tabs": tabs }))
+    let (live_agent_tabs, live_sessions, live_owners) = mgr.live_cross_session_summary();
+    let current_session = super::browser::DAEMON_SESSION
+        .get()
+        .map(String::as_str)
+        .unwrap_or("default");
+    let show_all_sessions = cmd
+        .get("allSessions")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if show_all_sessions {
+        for tab in tabs.iter_mut() {
+            let Some(target_id) = tab.get("targetId").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if let Some(owner) = live_owners.get(target_id) {
+                if let Some(object) = tab.as_object_mut() {
+                    object.insert("ownerSession".to_string(), json!(owner));
+                    if owner != current_session
+                        && object.get("ownership").and_then(|v| v.as_str()) == Some("foreign")
+                    {
+                        object.insert("ownership".to_string(), json!(format!("session:{owner}")));
+                    }
+                }
+            }
+        }
     }
+    let mut payload = if cmd.get("full").and_then(|v| v.as_bool()).unwrap_or(false) {
+        json!({ "tabs": tabs, "full": true })
+    } else {
+        json!({ "tabs": tabs })
+    };
+    if show_all_sessions {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(
+                "crossSessionTabs".to_string(),
+                json!({
+                    "totalAgentTabs": live_agent_tabs,
+                    "sessionCount": live_sessions,
+                }),
+            );
+        }
+    }
+    attach_agent_tab_warning(mgr, &mut payload);
+    Ok(payload)
 }
 
 async fn handle_tab_new(cmd: &Value, state: &mut DaemonState) -> Result<Value, String> {
@@ -8585,10 +8650,13 @@ async fn handle_tab_new(cmd: &Value, state: &mut DaemonState) -> Result<Value, S
         .as_ref()
         .and_then(|m| m.active_target_id().ok())
         .map(ToString::to_string);
-    let result = {
+    let mut result = {
         let mgr = state.browser.as_mut().ok_or("Browser not launched")?;
-        mgr.tab_new(url, label).await?
+        let mut r = mgr.tab_new(url, label).await?;
+        attach_agent_tab_warning(mgr, &mut r);
+        r
     };
+    let _ = &mut result;
     let new_target = state
         .browser
         .as_ref()

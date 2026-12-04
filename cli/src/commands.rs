@@ -2527,6 +2527,7 @@ fn parse_command_inner(args: &[String], flags: &Flags) -> Result<Value, ParseErr
             // the subcommand as the first non-flag arg so the flag can appear
             // anywhere (`tab --full`, `tab list --full`).
             let full = rest.contains(&"--full");
+            let all_sessions = rest.contains(&"--all-sessions");
             match rest.iter().find(|a| !a.starts_with("--")).copied() {
                 Some("new") => {
                     // Accepted forms:
@@ -2594,6 +2595,9 @@ fn parse_command_inner(args: &[String], flags: &Flags) -> Result<Value, ParseErr
                     let mut cmd = json!({ "id": id, "action": "tab_list" });
                     if full {
                         cmd["full"] = json!(true);
+                    }
+                    if all_sessions {
+                        cmd["allSessions"] = json!(true);
                     }
                     Ok(cmd)
                 }
@@ -2670,6 +2674,9 @@ fn parse_command_inner(args: &[String], flags: &Flags) -> Result<Value, ParseErr
                     let mut cmd = json!({ "id": id, "action": "tab_list" });
                     if full {
                         cmd["full"] = json!(true);
+                    }
+                    if all_sessions {
+                        cmd["allSessions"] = json!(true);
                     }
                     Ok(cmd)
                 }
@@ -6251,6 +6258,21 @@ mod tests {
         let plain = parse_command(&args("tab list"), &default_flags()).unwrap();
         assert_eq!(plain["action"], "tab_list");
         assert!(plain.get("full").is_none());
+    }
+
+    #[test]
+    fn test_tab_list_all_sessions_flag() {
+        for inv in [
+            "tab list --all-sessions",
+            "tab --all-sessions",
+            "tabs --all-sessions",
+        ] {
+            let cmd = parse_command(&args(inv), &default_flags()).unwrap();
+            assert_eq!(cmd["action"], "tab_list", "{inv}");
+            assert_eq!(cmd["allSessions"], true, "{inv}");
+        }
+        let plain = parse_command(&args("tab list"), &default_flags()).unwrap();
+        assert!(plain.get("allSessions").is_none());
     }
 
     #[test]

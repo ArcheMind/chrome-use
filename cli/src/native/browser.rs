@@ -1990,30 +1990,69 @@ impl BrowserManager {
                 // rotates), so re-attach to the SAME tab and retry the navigate on
                 // it. This preserves an in-flight OAuth opener window that the old
                 // drop+`tab new` path would have destroyed (killing the popup login
-                // mid-handshake). Only if the target is genuinely gone fall back to
-                // the original behaviour: drop the dead page and open a fresh owned
-                // tab to navigate (issue #35).
-                match self.reattach_active_session().await {
+                // mid-handshake). If re-attach fails OR the re-attached session
+                // STILL returns stale_target (a zombie tab whose debugger session
+                // cannot be driven), clean up the dead owned tab and fall back to
+                // opening a fresh owned tab to navigate.
+                let retry_res = match self.reattach_active_session().await {
                     Ok(()) => {
                         session_id = self.active_session_id()?.to_string();
+                        lifecycle_rx = self.client.subscribe();
+                        self.client
+                            .send_command_typed(
+                                "Page.navigate",
+                                &PageNavigateParams {
+                                    url: url.to_string(),
+                                    referrer: None,
+                                },
+                                Some(&session_id),
+                            )
+                            .await
                     }
-                    Err(_) => {
+                    Err(reattach_err) => Err(reattach_err),
+                };
+                match retry_res {
+                    Ok(r) => r,
+                    Err(retry_err)
+                        if is_stale_target_error(&retry_err) || retry_err == BOUND_TAB_GONE =>
+                    {
+                        if let Some(dead_tid) = self
+                            .pages
+                            .iter()
+                            .find(|p| p.session_id == session_id)
+                            .map(|p| p.target_id.clone())
+                        {
+                            if self.created_targets.contains(&dead_tid) {
+                                let _ = self
+                                    .client
+                                    .send_command_typed::<_, Value>(
+                                        "Target.closeTarget",
+                                        &CloseTargetParams {
+                                            target_id: dead_tid.clone(),
+                                        },
+                                        None,
+                                    )
+                                    .await;
+                                let _ = self.forget_created_target(&dead_tid);
+                            }
+                        }
                         self.drop_page_by_session(&session_id);
                         self.tab_new(None, None).await?;
                         session_id = self.active_session_id()?.to_string();
+                        lifecycle_rx = self.client.subscribe();
+                        self.client
+                            .send_command_typed(
+                                "Page.navigate",
+                                &PageNavigateParams {
+                                    url: url.to_string(),
+                                    referrer: None,
+                                },
+                                Some(&session_id),
+                            )
+                            .await?
                     }
+                    Err(retry_err) => return Err(retry_err),
                 }
-                lifecycle_rx = self.client.subscribe();
-                self.client
-                    .send_command_typed(
-                        "Page.navigate",
-                        &PageNavigateParams {
-                            url: url.to_string(),
-                            referrer: None,
-                        },
-                        Some(&session_id),
-                    )
-                    .await?
             }
             // The `Page.navigate` CDP command itself timed out (issue #126). On a
             // very large server-rendered page (a huge diff/table/log) Chrome holds
@@ -2645,6 +2684,147 @@ impl BrowserManager {
         ))
     }
 
+    /// Live cross-session agent tab inventory intersected with Chrome's actual
+    /// open pages (`self.pages`), so stale sidecar files from already-closed
+    /// tabs never inflate counts.
+    ///
+    /// Returns `(live_agent_tab_count, live_session_count, live_owner_by_target)`.
+    pub fn live_cross_session_summary(
+        &self,
+    ) -> (usize, usize, std::collections::HashMap<String, String>) {
+        let mut owner_by_target = std::collections::HashMap::new();
+        let mut live_sessions = HashSet::new();
+        let current_session = DAEMON_SESSION
+            .get()
+            .map(String::as_str)
+            .unwrap_or("default");
+
+        let disk = if self.browser_process.is_none() {
+            crate::connection::scan_all_sessions_created_targets(Some(&self.ws_url))
+        } else {
+            crate::connection::CrossSessionTabSummary::default()
+        };
+
+        for p in &self.pages {
+            if self.created_targets.contains(&p.target_id) {
+                owner_by_target.insert(p.target_id.clone(), current_session.to_string());
+                live_sessions.insert(current_session.to_string());
+            } else if let Some(owner) = disk.owner_by_target.get(&p.target_id) {
+                owner_by_target.insert(p.target_id.clone(), owner.clone());
+                live_sessions.insert(owner.clone());
+            }
+        }
+        (owner_by_target.len(), live_sessions.len(), owner_by_target)
+    }
+
+    /// Reap orphaned agent-created tabs left behind by dead sessions when the
+    /// live cross-session agent tab count exceeds the soft cap
+    /// (`CHROME_USE_MAX_AGENT_TABS`, default 8, set 0 to disable).
+    ///
+    /// Safety invariants:
+    /// - Never touches user-native (`foreign`) tabs not recorded in any
+    ///   `*.created-targets.json` for this endpoint.
+    /// - Never touches tabs belonging to the current session or any session
+    ///   with a live daemon (concurrent isolation).
+    /// - Never touches tabs belonging to a `handoff` (`Owner::User`) session
+    ///   or explicitly marked via `keep` (`*.kept-tabs.json`).
+    /// - Never touches tabs adopted by the current session.
+    pub async fn reap_orphan_agent_tabs(&mut self) -> usize {
+        if self.browser_process.is_none() {
+            let max_tabs: usize = std::env::var("CHROME_USE_MAX_AGENT_TABS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8);
+            if max_tabs == 0 {
+                return 0;
+            }
+            let current_session = DAEMON_SESSION
+                .get()
+                .map(String::as_str)
+                .unwrap_or("default");
+            let disk = crate::connection::scan_all_sessions_created_targets(Some(&self.ws_url));
+            let (live_total, _, live_owners) = self.live_cross_session_summary();
+            if live_total <= max_tabs {
+                return 0;
+            }
+            let excess = live_total - max_tabs;
+            let mut candidates: Vec<(std::time::SystemTime, String, String)> = Vec::new();
+            let mut kept_cache: std::collections::HashMap<
+                String,
+                std::collections::BTreeMap<String, String>,
+            > = std::collections::HashMap::new();
+            let mut alive_cache: std::collections::HashMap<String, bool> =
+                std::collections::HashMap::new();
+
+            for (tid, owner) in &live_owners {
+                if owner == current_session {
+                    continue;
+                }
+                if self.adopted_targets.contains(tid)
+                    || self.active_target_id.as_deref() == Some(tid.as_str())
+                {
+                    continue;
+                }
+                let alive = *alive_cache
+                    .entry(owner.clone())
+                    .or_insert_with(|| crate::connection::is_session_daemon_alive(owner));
+                if alive {
+                    continue;
+                }
+                if crate::ownership::owner_of(owner) == crate::ownership::Owner::User {
+                    continue;
+                }
+                let kept = kept_cache
+                    .entry(owner.clone())
+                    .or_insert_with(|| crate::connection::read_kept_tabs(owner));
+                if kept.contains_key(tid) {
+                    continue;
+                }
+                let mtime = disk
+                    .session_mtime
+                    .get(owner)
+                    .copied()
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                candidates.push((mtime, owner.clone(), tid.clone()));
+            }
+
+            // Oldest dead sessions first.
+            candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+            let mut reaped = 0usize;
+            for (_, owner, tid) in candidates.into_iter().take(excess) {
+                let res = self
+                    .client
+                    .send_command_typed::<_, Value>(
+                        "Target.closeTarget",
+                        &CloseTargetParams {
+                            target_id: tid.clone(),
+                        },
+                        None,
+                    )
+                    .await;
+                if res.is_ok() {
+                    crate::connection::prune_closed_target_from_session(
+                        &owner,
+                        &self.ws_url,
+                        &tid,
+                    );
+                    if let Some(pos) = self.pages.iter().position(|p| p.target_id == tid) {
+                        self.pages.remove(pos);
+                        self.active_page_index = active_page_index_after_removal(
+                            self.active_page_index,
+                            pos,
+                            self.pages.len(),
+                        );
+                    }
+                    reaped += 1;
+                }
+            }
+            return reaped;
+        }
+        0
+    }
+
     pub fn tab_list(&self) -> Vec<Value> {
         let active = self.resolved_active_index();
         let pinned = self.active_target_id.as_deref();
@@ -3254,12 +3434,20 @@ impl BrowserManager {
             .get(index)
             .map(|p| p.title.clone())
             .unwrap_or_default();
+
+        // Opportunistically reap orphaned tabs left behind by dead sessions
+        // if live cross-session agent tabs exceed the soft cap.
+        let reaped_orphans = self.reap_orphan_agent_tabs().await;
+
         let mut resp = json!({
             "tabId": format_tab_id(tab_id),
             "label": label,
             "url": page_url,
             "total": self.pages.len(),
         });
+        if reaped_orphans > 0 {
+            resp["reapedOrphanTabs"] = json!(reaped_orphans);
+        }
         if !page_title.is_empty() {
             resp["title"] = json!(page_title);
         }

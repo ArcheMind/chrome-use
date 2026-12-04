@@ -598,6 +598,9 @@ fn print_response_body(resp: &Response, action: Option<&str>, opts: &OutputOptio
             if let Some(w) = data.get("warning").and_then(|v| v.as_str()) {
                 eprintln!("⚠ navigation: {w}");
             }
+            if let Some(w) = data.get("agentTabWarning").and_then(|v| v.as_str()) {
+                eprintln!("⚠ {w}");
+            }
             return;
         }
         if let Some(cdp_url) = data.get("cdpUrl").and_then(|v| v.as_str()) {
@@ -1147,6 +1150,9 @@ fn print_response_body(resp: &Response, action: Option<&str>, opts: &OutputOptio
                     }
                 }
             }
+            if let Some(w) = data.get("agentTabWarning").and_then(|v| v.as_str()) {
+                eprintln!("⚠ {w}");
+            }
             return;
         }
         // Key press: name the element the key went to, so a keystroke that
@@ -1255,6 +1261,9 @@ fn print_response_body(resp: &Response, action: Option<&str>, opts: &OutputOptio
                         tab_id,
                         total
                     );
+                }
+                if let Some(w) = data.get("agentTabWarning").and_then(|v| v.as_str()) {
+                    eprintln!("⚠ {w}");
                 }
                 return;
             }
@@ -4704,6 +4713,7 @@ Tabs:
   tab duplicate [ref] [--label <name>]
                              Natively duplicate on extension-connected real Chrome
   tab list --full            Full URLs + stable targetId (external: ownership too)
+  tab list --all-sessions    Show which agent session owns each live tab across sessions
                              Dead relay tab records are removed on reconnect.
   tab select <ref>           Select a tab (external: created or adopted only)
   tab adopt <url|targetId>   Attach an existing tab in the current session, no reload
@@ -4820,6 +4830,7 @@ Sessions:
     --force                  If those tabs can no longer be reached (endpoint changed after
                              an upgrade/restart), drop the record and leave them open
   session prune              Stop ALL session daemons now (closes their tabs; they
+  session prune --idle [min] Stop only idle non-handed-off daemons (default 30m) + clean state
                              respawn clean on next use). For clearing idle daemons.
   sessions                   List running session daemons (alias of daemon status)
   daemon status              List running session daemons (+ relay state)

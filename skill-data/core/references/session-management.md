@@ -186,6 +186,13 @@ chrome-use session stop auth
 
 # Stop all session daemons
 chrome-use session prune
+
+# Stop only idle non-handed-off daemons (default 30 min) and clean stale state files
+chrome-use session prune --idle
+chrome-use session prune --idle 15
+
+# Inspect which agent session owns each live tab across sessions
+chrome-use tab list --all-sessions
 ```
 
 ## Best Practices

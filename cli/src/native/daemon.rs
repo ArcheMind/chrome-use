@@ -538,6 +538,11 @@ async fn handle_connection<S>(
                     let _ = tx.try_send(());
                 }
 
+                {
+                    let sid = state.lock().await.session_id.clone();
+                    crate::connection::touch_session_activity(&sid);
+                }
+
                 let is_close = cmd.get("action").and_then(|v| v.as_str()) == Some("close");
 
                 let response = {
