@@ -4393,6 +4393,10 @@ impl BrowserManager {
     /// `None` when the answer is unavailable rather than negative — an older
     /// extension has no such method, and "we could not ask" must not render as
     /// "not attached".
+    ///
+    /// Holding a tab means the relay has an entry for it. Whether the debugger
+    /// is attached at this moment is not that: it attaches only while a CDP
+    /// command needs it and is released a few seconds later.
     pub async fn relay_attached_target_ids(&self) -> Option<std::collections::HashSet<String>> {
         if !self.on_relay() {
             return None;
@@ -4405,7 +4409,6 @@ impl BrowserManager {
         let rows = result.get("targets")?.as_array()?;
         Some(
             rows.iter()
-                .filter(|r| r.get("attached").and_then(|v| v.as_bool()).unwrap_or(false))
                 .filter_map(|r| r.get("targetId").and_then(|v| v.as_str()))
                 .map(str::to_string)
                 .collect(),

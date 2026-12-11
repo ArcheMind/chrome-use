@@ -225,6 +225,20 @@ textbox "邮箱" [ref=e13]</code></pre>
         <li>页面大改后 ref 可能指向已不存在的节点。<code>RefMap</code> 存了每个 ref 的角色、名称等指纹，<code>--heal</code> 能据此把 ref 重新定位到最接近的节点。定位细节见 <a href="/finding.html">定位元素</a>。</li>
       </ol>
 
+      <h2>通道顺序：content script、computer-use、CDP</h2>
+      <p>在扩展中继上，每条命令走能胜任的最轻通道：</p>
+      <ol>
+        <li><strong>读</strong>（<code>snapshot</code>、<code>get text|html|value|attr|count|box|url|title</code>）通过扩展隔离世界里的 content script 完成（<code>chrome.scripting.executeScript</code>，仅顶层 frame），不附加 debugger。</li>
+        <li><strong>写</strong>（<code>click</code>、<code>fill</code>、<code>press</code>）取决于桌面权限。<code>computer-use</code> 可用（依次查 <code>COMPUTER_USE_BIN</code>、<code>PATH</code>、Someone Dock 应用包）且 <code>computer-use status --json</code> 报告驱动在运行并有 macOS 辅助功能权限时，经 content script 定位元素，再用 <code>computer-use call run_steps</code> 后台投递（<code>delivery_mode: "background"</code>，强制 <code>COMPUTER_USE_ALLOW_FOCUS=0</code>，不抢焦点、不升级为前台）。<code>fill</code> 会回读校验；click 和 press 无法回读，回复带 <code>"verified": false</code>。没有桌面权限，或目标够不着（不是可见的活动标签页、元素隐藏/屏外/禁用、角色不是 button/link/textbox/searchbox/checkbox、名称为空或有歧义、坐标点击、<code>--new-tab</code>、<code>press --hold</code>、<code>press --selector</code>、<code>--observe</code>、CDP 的 <code>@eN</code> ref）时走 CDP，由扩展按需附加。computer-use 报告没有动手就回退到 CDP；它可能已动手却失败，则以 <code>action_outcome_unknown</code> 失败，不重复执行。</li>
+        <li><strong>content script 服务不了的</strong>（<code>-i</code>、<code>-c</code>、<code>-d</code>、<code>-s</code>、<code>--urls</code> 之外的 snapshot 选项；<code>get text --all-frames</code>、<code>--pierce</code>、<code>--main</code>；无法访问的页面；低于 0.5.29 的扩展）回退到 CDP 并记录原因。确定性的未命中（元素不存在、ref 过期）直接报告，不在 CDP 上重试。</li>
+        <li><strong>CDP 不常驻。</strong>打开或接管标签页不再附加 debugger；<code>X.enable</code>、<code>Emulation.set*</code>、<code>Target.setAutoAttach</code> 等会话设置命令在标签页释放期间只记录，等第一条真正的 CDP 命令触发附加时再重放。debugger 空闲 5 秒后释放（选项页"空闲释放时间"，最小 1 秒，默认 5，不再有"从不"）。</li>
+        <li><strong>引用。</strong>content script 的 snapshot 生成 <code>@c1</code>、<code>@c2</code> ...，与 CDP 的 <code>@e1</code> 是独立命名空间，只在生成它的标签页上有效。走 CDP 的 <code>@cN</code> 写操作，CLI 会先经 content script 把它解析成 CSS 路径。该 snapshot 只覆盖顶层 frame（列出 iframe 但不展开），输出里会注明。</li>
+        <li><strong>看路由。</strong>每条经过路由的 <code>--json</code> 回复都带 <code>"route": {"channel": "cs"|"cua"|"cdp", "reason": "..."}</code>。设 <code>AGENT_BROWSER_DEBUG=1</code> 后，守护进程日志会记录 <code>[channel] route ...</code> 决策以及 content script 与 computer-use 的原始输入输出；扩展在控制台 Verbose 级别输出 <code>[chrome-use] debugger.attach / debugger.detach / cs_read.*</code>；<code>chrome-use extension state</code> 显示每个标签页的 <code>attached</code> 与 <code>lastAttach.method</code>。</li>
+      </ol>
+      <p>
+        两个环境变量可覆盖（按命令转发给守护进程，非法值会被拒绝）：<code>CHROME_USE_READ_CHANNEL=cs|cdp</code>（默认 <code>cs</code>）和 <code>CHROME_USE_WRITE_CHANNEL=auto|cua|cdp</code>（默认 <code>auto</code>）。被强制的通道服务不了该命令时直接失败，不回退。扩展 0.5.29 新增 <code>scripting</code> 权限和 <code>&lt;all_urls&gt;</code> 主机权限，升级后需重新加载已解压的扩展。
+      </p>
+
       <h2>出身</h2>
       <p>
         chrome-use 最初基于 vercel-labs/agent-browser（Apache-2.0）。CLI 骨架和部分命令语义来自上游，

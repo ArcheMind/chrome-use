@@ -45,9 +45,12 @@ import { isDebuggerAccessDenied, debuggerAccessError } from './debugger-access.j
 import {
   IDLE_DETACH_DEFAULT_SECS,
   idleDetachMsFrom,
+  isDeferrableWhileDetached,
+  nextIdleSweepDelay,
   rememberReplayable as rememberReplayableIn,
   selectIdleTabs,
 } from './idle-detach.js';
+import { csRead } from './cs-channel.js';
 import { shouldCheckForUpdate, canApplyUpdateNow } from './update-check.js';
 import { attachedTargetsFrom } from './attached-targets.js';
 import { executeCall, policySummary, POLICY_VERSION } from './api-passthrough.js';
@@ -133,9 +136,7 @@ async function isNativeDuplicateLifecycleEvent(tab) {
       if (nativeDuplicateTabs.has(tab.id) || tabs.has(tab.id) || !port) return;
       const liveTab = await chrome.tabs.get(tab.id).catch(() => null);
       if (!eligible(liveTab)) return;
-      try {
-        await attachTab(tab.id);
-      } catch {}
+      await announceTabLazily(tab.id);
     });
     return true;
   }
@@ -458,11 +459,20 @@ let notifyEnabled = false;
 let lastConnected = null;
 // Idle auto-detach (issue #201): release chrome.debugger from a tab after this
 // long with no CDP traffic, so Chrome's "started debugging this browser" bar
-// shows only while an agent is actually driving — like Codex's own extension —
-// instead of staying up for hours after the last command. The tab stays known
-// to the relay (same `cb-tab-<id>` session); the next command re-attaches and
-// replays the enabled domains transparently. 0 = never detach (old behaviour).
+// shows only while an agent is actually driving through CDP. The tab stays known
+// to the relay (same `cb-tab-<id>` session); the next command that needs CDP
+// re-attaches and replays the enabled domains transparently.
 let idleDetachMs = IDLE_DETACH_DEFAULT_SECS * 1000;
+
+// Channel diagnostics: every attach, detach and content-script read with its raw
+// input/output, visible in the service worker console at the Verbose level.
+function debugLog(event, data) {
+  try {
+    console.debug(`[chrome-use] ${event}`, JSON.stringify(data));
+  } catch {
+    console.debug(`[chrome-use] ${event}`, data);
+  }
+}
 
 function loadUxSettings() {
   try {
@@ -472,6 +482,7 @@ function loadUxSettings() {
         cursorEnabled = !!s.ab_cursor;
         notifyEnabled = !!s.ab_notify;
         idleDetachMs = idleDetachMsFrom(s.ab_idle_detach_secs);
+        scheduleIdleSweep();
       }
     );
   } catch {}
@@ -484,6 +495,7 @@ try {
     if ('ab_notify' in ch) notifyEnabled = !!ch.ab_notify.newValue;
     if ('ab_idle_detach_secs' in ch)
       idleDetachMs = idleDetachMsFrom(ch.ab_idle_detach_secs.newValue);
+      scheduleIdleSweep();
   });
 } catch {}
 
@@ -619,7 +631,17 @@ function connectHost() {
         // state read (0.5.25). The daemon feature-detects on these names, so a
         // CLI that wants them on an older extension says "update" instead of
         // sending a method Chrome answers with "wasn't found".
-        capabilities: ['nativeTabDuplicate', 'downloadsApi', `call:${POLICY_VERSION}`, 'state', 'batchCommands'],
+        // `csRead`: debugger-free page reads; `lazyAttach`: announcing a tab no
+        // longer attaches the debugger.
+        capabilities: [
+          'nativeTabDuplicate',
+          'downloadsApi',
+          `call:${POLICY_VERSION}`,
+          'state',
+          'batchCommands',
+          'csRead',
+          'lazyAttach',
+        ],
         ...extra,
       });
     } catch {}
@@ -922,7 +944,9 @@ async function handleForwardCdpCommand(msg) {
         candidates: candidates.map((t) => ({ url: t.url || '', title: t.title || '' })),
       };
     }
-    const entry = await attachTab(match.id); // attaches + announces attachedToTarget
+    // Announces attachedToTarget without attaching the debugger.
+    const entry = tabs.get(match.id) ?? (await announceTabLazily(match.id));
+    if (!entry) throw new Error(`adoptByUrl: tab ${match.id} could not be identified`);
     // Do NOT markOwned: an adopted tab is the USER'S — attach it for this session,
     // but never persist it into the re-attach set. Persisting would re-attach the
     // user's tab on every SW restart forever, leaving Chrome's debugger banner
@@ -1076,6 +1100,23 @@ async function handleForwardCdpCommand(msg) {
     };
   }
 
+  // Read channel: chrome.scripting in the extension's isolated world. Resolves
+  // the tab from the session without ever attaching or re-attaching the
+  // debugger, and does not count as CDP activity for the idle sweep.
+  if (method === 'ABExt.csRead') {
+    const tabId =
+      resolveSessionTab(sessionId, sessionToTab, childSessionToTab) ??
+      (typeof params?.targetId === 'string' ? tabForTarget(params.targetId) : null);
+    if (tabId == null) throw new Error(`cs_read: unknown session ${sessionId ?? '(none)'}`);
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!eligible(tab)) throw new Error(`cs_read: tab ${tabId} is gone or a restricted page`);
+    return await csRead(tabId, params, {
+      executeScript: (injection) =>
+        withRelayTimeout(chrome.scripting.executeScript(injection), 'chrome.scripting.executeScript'),
+      log: debugLog,
+    });
+  }
+
   // Atomic batch command execution: dispatches multiple commands in a single IPC roundtrip.
   if (method === 'ABExt.batchCommands') {
     const tabId =
@@ -1106,6 +1147,9 @@ async function handleForwardCdpCommand(msg) {
         if (stopOnError) break;
       }
     }
+    const batchEntry = tabs.get(tabId);
+    if (batchEntry) batchEntry.lastActivity = Date.now();
+    scheduleIdleSweep();
     return { results };
   }
 
@@ -1128,17 +1172,10 @@ async function handleForwardCdpCommand(msg) {
         await groupTabInto(tab.id, group);
       } catch {}
     }
-    // Attach at once — usually the new tab is ready — and only if that fails
-    // wait out the 100ms every attach used to pay unconditionally. #342 made
-    // the first attempt immediate (a real saving) but cut the fallback wait to
-    // 30ms, less patience than before for the slow case; the wait is restored.
-    let t;
-    try {
-      t = await attachTab(tab.id);
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
-      t = await attachTab(tab.id);
-    }
+    // Announce without attaching: the debugger attaches on the first command
+    // that needs CDP, so opening a tab shows no banner and costs no session.
+    const t = await announceTabLazily(tab.id);
+    if (!t) throw new Error(`createTarget: tab ${tab.id} could not be identified`);
     return { targetId: t.targetId };
   }
   if (method === 'Target.closeTarget') {
@@ -1232,7 +1269,18 @@ async function handleForwardCdpCommand(msg) {
       );
     }
   }
-  if (entry && entry.attached === false) await reattachTab(tabId, entry);
+  if (entry && entry.attached === false) {
+    // A session-configuring command needs no live debugger: record it and
+    // replay it on the attach a real command causes.
+    if (!childSid && isDeferrableWhileDetached(method)) {
+      if (method !== 'Runtime.runIfWaitingForDebugger') rememberReplayable(entry, method, params);
+      debugLog('cdp.deferred', { tabId, method });
+      return {};
+    }
+    debugLog('debugger.attach', { tabId, method });
+    await reattachTab(tabId, entry);
+    entry.lastAttach = { method, at: Date.now() };
+  }
   if (entry) {
     entry.inflight++;
     entry.lastActivity = Date.now();
@@ -1245,6 +1293,7 @@ async function handleForwardCdpCommand(msg) {
       entry.inflight = Math.max(0, entry.inflight - 1);
       entry.lastActivity = Date.now();
     }
+    scheduleIdleSweep();
   }
 }
 
@@ -1348,6 +1397,8 @@ async function attachTab(tabId, transactionIsActive) {
   sessionToTab.set(sessionId, tabId);
   rememberSessionTarget(sessionId, targetId);
   setBadge(tabId, port ? 'on' : 'connecting');
+  debugLog('debugger.attach', { tabId, method: 'attachTab' });
+  scheduleIdleSweep();
   await announceAttachedTab(tabId, entry, targetInfo, { openerTargetId, abGroup });
 
   // Domain initialization is best-effort and must not hold the attach result
@@ -1456,8 +1507,24 @@ function softDetachTab(tabId, entry, reason) {
 
 function sweepIdleTabs() {
   for (const tabId of selectIdleTabs(tabs.entries(), Date.now(), idleDetachMs)) {
+    debugLog('debugger.detach', { tabId, reason: 'idle', idleMs: idleDetachMs });
     softDetachTab(tabId, tabs.get(tabId), 'idle');
   }
+}
+
+// The keepalive sweep runs every 20s; this one fires when the next attached tab
+// actually goes quiet, so a CDP session lives only as long as its commands.
+let idleSweepTimer = null;
+function scheduleIdleSweep() {
+  if (idleSweepTimer) clearTimeout(idleSweepTimer);
+  idleSweepTimer = null;
+  const delay = nextIdleSweepDelay(tabs.entries(), Date.now(), idleDetachMs);
+  if (delay == null) return;
+  idleSweepTimer = setTimeout(() => {
+    idleSweepTimer = null;
+    sweepIdleTabs();
+    scheduleIdleSweep();
+  }, delay + 50);
 }
 
 function detachTab(tabId, notify) {
@@ -1504,29 +1571,36 @@ async function reattachOwnedTabs() {
       continue;
     }
     if (nativeDuplicateTabs.has(tabId)) continue;
-    if (!tabs.has(tabId)) await announceOwnedTabLazily(tabId);
+    if (!tabs.has(tabId)) await announceTabLazily(tabId);
   }
 }
 
-// Make an owned tab known to the relay again WITHOUT attaching the debugger
-// (issue #201): the targetId comes from chrome.debugger.getTargets(), which
-// needs no attachment and shows no banner. The first command re-attaches. Falls
-// back to a real attach only when the target can't be identified that way.
-async function announceOwnedTabLazily(tabId) {
+// Make a tab known to the relay WITHOUT attaching the debugger (issue #201):
+// the targetId comes from chrome.debugger.getTargets(), which needs no
+// attachment and shows no banner. The first command that needs CDP attaches.
+// A just-created tab can be missing from getTargets for a moment, so it is
+// polled briefly; only a tab that stays unidentifiable falls back to a real
+// attach (logged), because a tab without a targetId cannot be driven at all.
+// Resolves to the relay entry, or null when the tab cannot be used.
+async function announceTabLazily(tabId) {
   let info = null;
-  try {
-    info = targetInfoForTab(
-      await withRelayTimeout(chrome.debugger.getTargets(), 'chrome.debugger.getTargets'),
-      tabId
-    );
-  } catch {}
-  if (!info || !info.targetId) {
+  for (let i = 0; i < 4 && !(info && info.targetId); i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 50 * i));
     try {
-      await attachTab(tabId);
+      info = targetInfoForTab(
+        await withRelayTimeout(chrome.debugger.getTargets(), 'chrome.debugger.getTargets'),
+        tabId
+      );
+    } catch {}
+  }
+  if (!info || !info.targetId) {
+    debugLog('debugger.attach.fallback', { tabId, reason: 'targetId not in getTargets' });
+    try {
+      return await attachTab(tabId);
     } catch {
       // Restricted page or transient — leave owned; next pass retries.
+      return null;
     }
-    return;
   }
   // A debugger attachment lingering from a previous worker instance keeps the
   // banner up with nobody driving; release it. (An attachment that isn't ours —
@@ -1539,6 +1613,7 @@ async function announceOwnedTabLazily(tabId) {
   rememberSessionTarget(sessionId, entry.targetId);
   setBadge(tabId, port ? 'on' : 'connecting');
   await announceAttachedTab(tabId, entry, info);
+  return entry;
 }
 
 async function announceAttachedTab(tabId, entry, targetInfo, scopeHints) {
@@ -1684,11 +1759,9 @@ chrome.tabs.onCreated.addListener(
       // attach; only bail on a clearly-restricted scheme. attachTab tolerates the
       // rest, and the cross-process onDetach reattach picks up the OAuth nav.
       if (typeof tab.url === 'string' && tab.url && SKIP_URL.test(tab.url)) return;
-      try {
-        await attachTab(tab.id);
-      } catch {
-        // Restricted/transient — onDetach reattach + onUpdated('complete') retry.
-      }
+      // Announced, not attached: the daemon sees the popup at once and the
+      // debugger attaches on the first command sent to it.
+      await announceTabLazily(tab.id);
     })
 );
 chrome.tabs.onUpdated.addListener(
@@ -1697,6 +1770,14 @@ chrome.tabs.onUpdated.addListener(
       if (await isNativeDuplicateLifecycleEvent(tab)) return;
       const attached = tabs.get(tabId);
       if (attached) {
+        // Hold the debugger through a load it is attached for; the quiet
+        // period starts when the page completes.
+        if (changeInfo.status === 'loading') attached.loading = true;
+        if (changeInfo.status === 'complete') {
+          attached.loading = false;
+          attached.lastActivity = Date.now();
+          scheduleIdleSweep();
+        }
         await announceAttachedTab(tabId, attached);
         return;
       }
@@ -1707,9 +1788,7 @@ chrome.tabs.onUpdated.addListener(
         (typeof tab?.openerTabId === 'number' &&
           (ownedTabs.has(tab.openerTabId) || tabs.has(tab.openerTabId)));
       if (changeInfo.status === 'complete' && eligible(tab) && !tabs.has(tabId) && port && ours) {
-        try {
-          await attachTab(tabId);
-        } catch {}
+        await announceTabLazily(tabId);
       }
     })
 );

@@ -191,6 +191,19 @@ and stop driving that session. Run `session resume` only after the user says
 they are done. An idle-recovery warning means a launched browser may have been
 replaced; inspect state instead of assuming the previous form/login survived.
 
+## Channels: reads, writes, route
+
+On the extension relay, reads (`snapshot`, `get text|html|value|attr|count|box|url|title`)
+run through a content script with no debugger attached; their refs are `@c1`,
+`@c2`, ..., valid only on the tab whose snapshot minted them. Writes (`click`,
+`fill`, `press`) use computer-use in the background when desktop permission is
+granted, otherwise CDP attached on demand. Check `route.channel` (`cs`, `cua`,
+`cdp`) and `route.reason` in `--json` replies. A CUA click or press reports
+`"verified": false`; observe the page before relying on it. Override with
+`CHROME_USE_READ_CHANNEL=cs|cdp` and `CHROME_USE_WRITE_CHANNEL=auto|cua|cdp`; a
+forced channel that cannot serve the command fails. Load `core/connection` for
+the full order.
+
 ## Load detail when the task needs it
 
 Use `chrome-use skills get <name>` with a name below. Load the one relevant
@@ -199,7 +212,7 @@ reference, not the entire collection. Basic actions above are self-contained.
 | Need or symptom | Name |
 |---|---|
 | Missing text, frames, shadow roots, canvas | `core/reading` |
-| Extension setup, browser selection, relay access denial | `core/connection` |
+| Extension setup, browser selection, relay access denial, channel order (`route`) | `core/connection` |
 | Site adapter arguments, installation, sources | `core/site-adapters` |
 | Upload, drag, custom widgets, interaction failures | `core/interacting` |
 | Mid-transition reads, waits, observation limits | `core/waiting` |

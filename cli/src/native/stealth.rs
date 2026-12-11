@@ -136,14 +136,17 @@ pub async fn apply_stealth(
 
     let script = build_stealth_script(mode, locale);
 
-    // Inject stealth scripts to run before page JS
-    client
-        .send_command(
-            "Page.addScriptToEvaluateOnNewDocument",
-            Some(json!({ "source": script })),
-            Some(session_id),
-        )
-        .await?;
+    // Inject stealth scripts to run before page JS. An empty script (CdpAttach)
+    // registers nothing, and sending it would load a CDP session for nothing.
+    if !script.is_empty() {
+        client
+            .send_command(
+                "Page.addScriptToEvaluateOnNewDocument",
+                Some(json!({ "source": script })),
+                Some(session_id),
+            )
+            .await?;
+    }
 
     // In full launch mode, also override UA to remove HeadlessChrome marker
     if mode == StealthMode::FullLaunch {
@@ -256,6 +259,11 @@ pub async fn apply_stealth_to_current_page(
     locale: Option<&str>,
 ) -> Result<(), String> {
     let script = build_stealth_script(mode, locale);
+    // Nothing to patch in CdpAttach mode; evaluating "" would attach the
+    // debugger to a tab that is only being connected, not driven.
+    if script.is_empty() {
+        return Ok(());
+    }
     client
         .send_command(
             "Runtime.evaluate",

@@ -454,6 +454,11 @@ pub struct DaemonState {
     /// Last viewport settings (width, height, deviceScaleFactor, mobile),
     /// re-applied to new contexts (e.g., recording).
     pub viewport: Option<(i32, i32, f64, bool)>,
+    /// Tab and size of the last content-script snapshot, so `@cN` refs are
+    /// checked against the tab they came from.
+    pub cs_ref_scope: super::channel::CsRefScope,
+    /// Last `computer-use status` verdict, cached briefly.
+    pub desktop_probe: Option<(std::time::Instant, super::channel::DesktopStatus)>,
 }
 
 impl DaemonState {
@@ -516,6 +521,8 @@ impl DaemonState {
                 .and_then(|s| s.parse::<u64>().ok())
                 .unwrap_or(25_000),
             viewport: None,
+            cs_ref_scope: super::channel::CsRefScope::default(),
+            desktop_probe: None,
         }
     }
 
@@ -1825,6 +1832,7 @@ pub async fn execute_command(cmd: &Value, state: &mut DaemonState) -> Value {
     let mut stale_attempts = 0u32;
     let result = loop {
         let attempt_result = match action {
+            routed if super::channel::is_routed(routed) => route_action(routed, cmd, state).await,
             "launch" => handle_launch(cmd, state).await,
             "navigate" => handle_navigate(cmd, state).await,
             "read" => handle_read(cmd, state).await,
@@ -2412,6 +2420,103 @@ pub async fn execute_command(cmd: &Value, state: &mut DaemonState) -> Value {
     }
 
     resp
+}
+
+// ---------------------------------------------------------------------------
+// Channel routing: reads through the content script, writes through
+// computer-use (desktop permission) or on-demand CDP. Decisions live in
+// channel.rs; this is the glue to the daemon's handlers and I/O.
+// ---------------------------------------------------------------------------
+
+/// The CDP implementation of a routed action.
+async fn cdp_handler(action: &str, cmd: &Value, state: &mut DaemonState) -> Result<Value, String> {
+    match action {
+        "snapshot" => handle_snapshot(cmd, state).await,
+        "gettext" => handle_gettext(cmd, state).await,
+        "innerhtml" => handle_innerhtml(cmd, state).await,
+        "inputvalue" => handle_inputvalue(cmd, state).await,
+        "getattribute" => handle_getattribute(cmd, state).await,
+        "count" => handle_count(cmd, state).await,
+        "boundingbox" => handle_boundingbox(cmd, state).await,
+        "url" => handle_url(state).await,
+        "title" => handle_title(state).await,
+        "click" => handle_click(cmd, state).await,
+        "fill" => handle_fill(cmd, state).await,
+        "press" => handle_press(cmd, state).await,
+        _ => Err(format!("{action} is not a routed action")),
+    }
+}
+
+/// The daemon side of `channel::ChannelIo`.
+struct DaemonIo<'a> {
+    state: &'a mut DaemonState,
+}
+
+impl super::channel::ChannelIo for DaemonIo<'_> {
+    async fn cs_available(&mut self) -> Result<(), String> {
+        let mgr = self.state.browser.as_ref().ok_or("no browser session")?;
+        if !mgr.on_relay() {
+            return Err("not on the extension relay (direct CDP connection)".to_string());
+        }
+        let caps = relay_capabilities(mgr).await;
+        if !caps.iter().any(|c| c == super::channel::CS_READ_CAPABILITY) {
+            return Err(
+                "the connected extension predates content-script reads; update it from chrome://extensions"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    /// One `ABExt.csRead` round trip on the active tab. Never attaches the debugger.
+    async fn cs_call(&mut self, op: &str, args: Value) -> Result<Value, String> {
+        let mgr = self.state.browser.as_ref().ok_or("Browser not launched")?;
+        let sid = mgr.active_session_id()?.to_string();
+        let params = json!({ "op": op, "args": args });
+        super::channel::log("cs.request", &json!({ "session": sid, "params": params }));
+        let out = mgr
+            .client
+            .send_command("ABExt.csRead", Some(params), Some(&sid))
+            .await;
+        super::channel::log(
+            "cs.response",
+            &json!({ "session": sid, "result": out.as_ref().ok(), "error": out.as_ref().err() }),
+        );
+        out?.get("result")
+            .cloned()
+            .ok_or_else(|| "cs_read: the extension reply carried no result".to_string())
+    }
+
+    async fn cdp(&mut self, action: &str, cmd: &Value) -> Result<Value, String> {
+        cdp_handler(action, cmd, self.state).await
+    }
+
+    async fn desktop(&mut self) -> super::channel::DesktopStatus {
+        super::channel::desktop_status(&mut self.state.desktop_probe).await
+    }
+
+    async fn computer_use(
+        &mut self,
+        args: &[&str],
+        timeout: std::time::Duration,
+    ) -> Result<Value, String> {
+        super::channel::computer_use_json(args, timeout).await
+    }
+
+    fn active_target(&self) -> Option<String> {
+        self.state
+            .browser
+            .as_ref()
+            .and_then(|m| m.active_target_id().ok().map(str::to_string))
+    }
+
+    fn ref_scope(&mut self) -> &mut super::channel::CsRefScope {
+        &mut self.state.cs_ref_scope
+    }
+}
+
+async fn route_action(action: &str, cmd: &Value, state: &mut DaemonState) -> Result<Value, String> {
+    super::channel::route(action, cmd, &mut DaemonIo { state }).await
 }
 
 // ---------------------------------------------------------------------------

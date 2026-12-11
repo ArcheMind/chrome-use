@@ -264,3 +264,12 @@ chrome-use get text @e5
 ## Context and status receipts
 
 Interactive snapshots add a bounded `context` annotation for controls inside nearby articles, list items, rows, or groups identified by a heading or one distinct linked product name and one action control. Named product links omit repeated context when their sibling action carries it. It preserves local text such as product prices without changing accessible names or refs. Live `status` receipts also remain visible in interactive snapshots and action observations, with bounded text and explicit truncation. Context may be absent or marked truncated; use a scoped or full snapshot when a required detail is missing.
+
+## Content-script refs (`@cN`)
+
+On the extension relay, `snapshot` is served by a content script and mints
+`@c1`, `@c2`, ... refs, a separate namespace from CDP `@e1`. A `@cN` ref is
+valid only on the tab whose snapshot minted it. The snapshot covers the top
+frame only: iframes are listed, not expanded, and the output says so. Snapshot
+options other than `-i`, `-c`, `-d`, `-s`, `--urls` fall back to CDP and mint
+`@eN` refs. See `core/connection` for the full channel order.

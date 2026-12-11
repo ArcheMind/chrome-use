@@ -59,6 +59,24 @@ chrome-use 让**任意** agent（Claude Code、Cursor、Codex、你自己的脚�
 
 每个 `--session` 拿到**自己的彩色标签组**，多个 agent 共用同一个真实浏览器、互不干扰，也不动你自己的标签页。省略 `--session` 时，chrome-use 会按支持的 runner id（包括 Codex 的 `CODEX_THREAD_ID`）派生稳定的 per-agent 会话；显式 `--session` / `AGENT_BROWSER_SESSION` 始终优先。会话命名、`session list` / `stop` / `prune`、所有权交接与 daemon 恢复见[会话指南](https://chrome-use.leeguoo.com/sessions.html)。
 
+### 通道顺序
+
+在扩展中继上，每条命令走能胜任的最轻通道：
+
+1. **读**（`snapshot`、`get text|html|value|attr|count|box|url|title`）通过扩展隔离世界里的 content script 完成，仅顶层 frame，不附加 debugger。
+2. **写**（`click`、`fill`、`press`）在 `computer-use` 可用（依次查 `COMPUTER_USE_BIN`、`PATH`、Someone Dock 应用包）且其驱动报告已有 macOS 辅助功能权限时，走 `computer-use` 后台投递（不抢焦点）。`fill` 会经 content script 回读校验；click 和 press 无法回读，回复里会带 `"verified": false`。没有桌面权限，或目标够不着（不是可见的活动标签页、元素隐藏/屏外/禁用、名称有歧义、坐标点击、`--new-tab`、`press --hold`、`press --selector`、`--observe`、CDP 的 `@eN` ref）时，写操作走 CDP。computer-use 报告没有动手，就回退到 CDP；它可能已动手却失败，则命令以 `action_outcome_unknown` 失败，不会重复执行。
+3. **content script 服务不了的**（`-i`、`-c`、`-d`、`-s`、`--urls` 之外的 snapshot 选项；`get text --all-frames`、`--pierce`、`--main`；无法访问的页面；低于 0.5.29 的扩展）回退到 CDP 并记录原因。确定性的未命中（元素不存在、ref 过期）会直接报告，不会在 CDP 上重试。
+4. **CDP 不常驻。** 打开或接管标签页不再附加 debugger；会话设置类命令在标签页释放期间只记录，等第一条真正的 CDP 命令触发附加时再重放。debugger 空闲 5 秒后释放（选项页"空闲释放时间"，最小 1 秒）。
+5. content script 的 snapshot 生成 `@c1`、`@c2` ... 引用，与 CDP 的 `@e1` 是独立命名空间，只在生成它的标签页上有效。snapshot 只覆盖顶层 frame（列出 iframe 但不展开）。走 CDP 的 `@cN` 写操作会先经 content script 解析成 CSS 路径。
+6. 每条经过路由的 JSON 回复都带 `"route": {"channel": "cs"|"cua"|"cdp", "reason": "..."}`。设 `AGENT_BROWSER_DEBUG=1` 后，daemon 日志（`<session>.log`）会记录 `[channel] route ...` 决策以及 content script 与 computer-use 的原始输入输出。`chrome-use extension state` 会显示每个标签页的 `attached` 和 `lastAttach.method`。
+
+| 变量 | 取值 | 作用 |
+|---|---|---|
+| `CHROME_USE_READ_CHANNEL` | `cs`（默认）、`cdp` | 强制读通道 |
+| `CHROME_USE_WRITE_CHANNEL` | `auto`（默认）、`cua`、`cdp` | 强制写通道；被强制的通道服务不了该命令时直接失败，不回退 |
+
+扩展 0.5.29 新增 `scripting` 权限和 `<all_urls>` 主机权限，升级后需重新加载已解压的扩展（Chrome 可能会请你批准新权限）。
+
 ## 安装
 
 **macOS / Linux**

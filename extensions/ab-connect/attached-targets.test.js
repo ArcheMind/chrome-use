@@ -23,3 +23,12 @@ test('an entry with no targetId cannot be matched to a tab and is skipped', () =
   assert.deepEqual(attachedTargetsFrom(new Map([[1, { attached: true }]])), []);
   assert.deepEqual(attachedTargetsFrom(new Map([[1, null]])), []);
 });
+
+test('lastAttach names the command that brought the debugger back', () => {
+  const rows = attachedTargetsFrom(
+    new Map([[1, { targetId: 'A', attached: true, lastAttach: { method: 'Input.dispatchMouseEvent', at: 5 } }]])
+  );
+  assert.deepEqual(rows, [
+    { targetId: 'A', tabId: 1, attached: true, lastAttach: { method: 'Input.dispatchMouseEvent', at: 5 } },
+  ]);
+});

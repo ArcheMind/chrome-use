@@ -1501,6 +1501,22 @@ pub fn send_command(mut cmd: Value, session: &str) -> Result<Response, String> {
                 });
             }
         }
+        // Channel overrides (see native/channel.rs). A value that names no
+        // channel is refused here, not silently treated as the default.
+        if let Ok(v) = std::env::var("CHROME_USE_READ_CHANNEL") {
+            if crate::native::channel::parse_read_pref(&v).is_none() {
+                return Err(format!("CHROME_USE_READ_CHANNEL must be cs|cdp, got {v:?}"));
+            }
+            obj.insert("_readChannel".to_string(), Value::String(v));
+        }
+        if let Ok(v) = std::env::var("CHROME_USE_WRITE_CHANNEL") {
+            if crate::native::channel::parse_write_pref(&v).is_none() {
+                return Err(format!(
+                    "CHROME_USE_WRITE_CHANNEL must be auto|cua|cdp, got {v:?}"
+                ));
+            }
+            obj.insert("_writeChannel".to_string(), Value::String(v));
+        }
     }
 
     // Retry logic for transient errors (EAGAIN/EWOULDBLOCK/connection issues)

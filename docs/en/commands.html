@@ -845,7 +845,9 @@ AGENT_BROWSER_HIDE_SCROLLBARS=<span class="du-str">"false"</span>        <span c
 AGENT_BROWSER_PROVIDER=<span class="du-str">"browserbase"</span>         <span class="du-cmt"># cloud browser provider</span>
 AGENT_BROWSER_STREAM_PORT=<span class="du-str">"9223"</span>             <span class="du-cmt"># override the WebSocket stream port</span>
 AGENT_BROWSER_HOME=<span class="du-str">"/path/to/chrome-use"</span>     <span class="du-cmt"># custom install location</span>
-AGENT_BROWSER_CLICK_MODE=<span class="du-str">"dom"</span>               <span class="du-cmt"># click strategy: ""(default) / "coord" / "dom"</span></code></pre>
+AGENT_BROWSER_CLICK_MODE=<span class="du-str">"dom"</span>               <span class="du-cmt"># click strategy: ""(default) / "coord" / "dom"</span>
+CHROME_USE_READ_CHANNEL=<span class="du-str">"cdp"</span>          <span class="du-cmt"># extension relay read channel: cs (default, content script, no debugger) / cdp</span>
+CHROME_USE_WRITE_CHANNEL=<span class="du-str">"cua"</span>         <span class="du-cmt"># extension relay write channel: auto (default) / cua (computer-use, background) / cdp; a forced channel that cannot serve the command fails</span></code></pre>
       </div>
 
       <h3>Stealth / anti-detection knobs (fork)</h3>

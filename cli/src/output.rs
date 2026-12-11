@@ -5035,6 +5035,9 @@ Environment:
   AGENT_BROWSER_JSON             JSON output
   AGENT_BROWSER_ANNOTATE         Annotated screenshot with numbered labels and legend
   AGENT_BROWSER_DEBUG            Debug output
+  CHROME_USE_READ_CHANNEL        Extension relay read channel: cs (default, content script, no debugger) or cdp
+  CHROME_USE_WRITE_CHANNEL       Extension relay write channel: auto (default), cua (computer-use background),
+                                 or cdp; a forced channel that cannot serve the command fails instead of falling back
   AGENT_BROWSER_IGNORE_HTTPS_ERRORS Ignore HTTPS certificate errors
   AGENT_BROWSER_PROVIDER         Browser provider (ios, browserbase, kernel, browseruse, browserless, agentcore)
   AGENT_BROWSER_AUTO_CONNECT     Auto-discover and connect to running Chrome

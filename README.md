@@ -69,6 +69,24 @@ Explicit `--session` / `AGENT_BROWSER_SESSION` always win. Session naming,
 `session list` / `stop` / `prune`, ownership handoff, and daemon recovery are
 covered in the [sessions guide](https://chrome-use.leeguoo.com/en/sessions.html).
 
+### Channel order
+
+On the extension relay, each command takes the lightest channel that can serve it:
+
+1. **Reads** (`snapshot`, `get text|html|value|attr|count|box|url|title`) go through a content script in the extension's isolated world, top frame only. No debugger is attached.
+2. **Writes** (`click`, `fill`, `press`) go through `computer-use` with background delivery (never steals focus) when it is installed (`COMPUTER_USE_BIN`, then `PATH`, then the Someone Dock app bundle) and its driver reports macOS Accessibility. A `fill` is verified by reading the value back through the content script; a click or press cannot be read back, so the reply says `"verified": false`. Without desktop permission, or when the target is out of its reach (not the visible active tab, hidden or off-screen or disabled element, ambiguous name, coordinate click, `--new-tab`, `press --hold`, `press --selector`, `--observe`, a CDP `@eN` ref), the write goes through CDP. If computer-use did not act, the write falls back to CDP; if it may have acted and failed, the command fails with `action_outcome_unknown` instead of repeating the action.
+3. **Anything the content script cannot serve** (snapshot options other than `-i`, `-c`, `-d`, `-s`, `--urls`; `get text --all-frames`, `--pierce`, `--main`; a page it cannot access; an extension older than 0.5.29) falls back to CDP with the reason recorded. Deterministic misses (element not found, stale ref) are reported, not retried on CDP.
+4. **CDP is never resident.** Opening or adopting a tab does not attach the debugger. Session-setup commands are recorded while the tab is released and replayed on the attach caused by the first real CDP command. The debugger is released after 5 quiet seconds (options page "Release idle tabs after", minimum 1s).
+5. Content-script snapshots mint `@c1`, `@c2`, ... refs, a separate namespace from CDP `@e1`, valid only on the tab whose snapshot minted them. The snapshot covers the top frame only (iframes are listed, not expanded). A `@cN` write that goes to CDP is first resolved to a CSS path through the content script.
+6. Every routed JSON reply carries `"route": {"channel": "cs"|"cua"|"cdp", "reason": "..."}`. With `AGENT_BROWSER_DEBUG=1` the daemon log (`<session>.log`) records `[channel] route ...` decisions and the raw content-script and computer-use input and output. `chrome-use extension state` shows per-tab `attached` and `lastAttach.method`.
+
+| Variable | Values | Effect |
+|---|---|---|
+| `CHROME_USE_READ_CHANNEL` | `cs` (default), `cdp` | Force the read channel |
+| `CHROME_USE_WRITE_CHANNEL` | `auto` (default), `cua`, `cdp` | Force the write channel; a forced channel that cannot serve the command fails instead of falling back |
+
+Extension 0.5.29 adds the `scripting` permission and `<all_urls>` host access, so reload the unpacked extension after upgrading (Chrome may ask you to approve the new permission).
+
 ## Install
 
 **macOS / Linux**

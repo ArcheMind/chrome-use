@@ -20,11 +20,15 @@ export function attachedTargetsFrom(tabEntries) {
   const out = [];
   for (const [tabId, entry] of tabEntries) {
     if (!entry || !entry.targetId) continue;
-    out.push({
+    const row = {
       targetId: String(entry.targetId),
       tabId: Number(tabId),
       attached: entry.attached !== false,
-    });
+    };
+    // Which CDP command last brought the debugger back, so a caller can check
+    // that a read stayed debugger-free and see what a write attached for.
+    if (entry.lastAttach) row.lastAttach = { ...entry.lastAttach };
+    out.push(row);
   }
   return out;
 }
